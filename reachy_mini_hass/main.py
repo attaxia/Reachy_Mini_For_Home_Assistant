@@ -24,7 +24,20 @@ _SLEEP_HEAD_ROTATION_TOLERANCE_RAD = 0.35
 
 
 def _wake_up_if_sleeping(reachy_mini) -> None:
-    """Run the SDK wake-up movement if the robot starts from the sleep pose."""
+    """Energize the motors, then run the SDK wake-up movement if the robot starts from the sleep pose.
+
+    The wireless daemon boots limp (``--no-wake-up-on-start``) and only enables
+    torque when something wakes the robot (dashboard button, antenna touch).
+    When the app is started directly via the daemon API instead, the motors are
+    still disabled and every set_target is silently ignored, so torque has to be
+    turned on here. enable_motors() pins all targets to the present pose first,
+    so this never snaps the head; it must run before wake_up() moves anything.
+    """
+    try:
+        reachy_mini.enable_motors()
+    except Exception as e:
+        logger.warning("Could not enable motors at startup: %s", e)
+
     try:
         head_pose = reachy_mini.get_current_head_pose()
     except Exception as e:
