@@ -62,7 +62,7 @@ include-package-data = true
 where = ["."]
 
 [tool.setuptools.package-data]
-"*" = ["*.json", "*.flac", "*.md", "*.tflite", "*.onnx"]
+"*" = ["*.json", "*.flac", "*.md", "*.tflite", "*.onnx", "*.wav"]
 
 # ============================================================================
 # Ruff - Fast Python linter and formatter

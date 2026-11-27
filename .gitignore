@@ -58,15 +58,15 @@ config.json
 htmlcov/
 .tox/
 
-# Audio (exclude package bundled files)
+# Audio (exclude stray recordings; package bundled sounds are tracked)
 *.wav
 *.mp3
-# *.flac - bundled in package
-!reachy_mini_ha_voice/sounds/*.flac
+# Bundled sound assets in the package
+!reachy_mini_hass/sounds/*.flac
+!reachy_mini_hass/sounds/*.wav
 
-# Models (exclude package bundled files)
-# models/ - ignore external models directory
-models/
+# Models (exclude external models directory at the repo root)
+/models/
 # Package bundled models
 !reachy_mini_hass/models/
 

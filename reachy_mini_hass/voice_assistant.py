@@ -711,6 +711,7 @@ class VoiceAssistantService:
         required_sounds = [
             "wake_word_triggered.flac",
             "timer_finished.flac",
+            "processing.wav",
         ]
 
         missing_wakewords = self._find_missing_files(_WAKEWORDS_DIR, required_wakewords)
