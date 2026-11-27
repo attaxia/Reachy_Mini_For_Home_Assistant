@@ -114,7 +114,9 @@ class AudioPlayerPlaybackMixin(
                 return
             if self._stop_flag.is_set():
                 return
-            self._play_local_file(file_path)
+            if self._play_local_file_pushed(file_path):
+                return
+            self._play_local_file(file_path)  # fallback: SDK play_sound (ignores our volume)
         except Exception as e:
             _LOGGER.error("Error playing audio: %s", e)
         finally:
@@ -124,6 +126,33 @@ class AudioPlayerPlaybackMixin(
                 self._play_next()
             else:
                 self._on_playback_finished()
+
+    _LOCAL_CONTENT_TYPES = {
+        ".flac": "audio/flac",
+        ".wav": "audio/wav",
+        ".mp3": "audio/mpeg",
+        ".ogg": "audio/ogg",
+    }
+
+    def _play_local_file_pushed(self, file_path: str) -> bool:
+        """Play a bundled sound (wake chime, timer, thinking) through the push path.
+
+        SDK play_sound() uses its own playbin, which our software volume (the
+        HA media player volume, applied as a gain on pushed audio) never
+        touches: with the media volume at 30% the voice was ~10 dB quieter
+        than the notification sounds. Pushing decoded samples like TTS gives
+        both the same volume (and lets the mix bus layer them over music).
+        """
+        from pathlib import Path
+
+        path = Path(file_path)
+        content_type = self._LOCAL_CONTENT_TYPES.get(path.suffix.lower(), "")
+        try:
+            audio_bytes = path.read_bytes()
+        except OSError as e:
+            _LOGGER.warning("Cannot read sound file %s: %s", file_path, e)
+            return False
+        return self._play_cached_audio(audio_bytes, content_type, source_url=str(path))
 
     @staticmethod
     def _iterator_response_adapter(iterator):
