@@ -25,7 +25,7 @@ from .audio.audio_player import AudioPlayer
 from .audio.local_audio_player import LocalAudioPlayer
 from .core import Config
 from .core.util import get_mac
-from .models import Preferences, ServerState
+from .models import LEGACY_DEFAULT_SENSITIVITY, SENSITIVITY_SCALE_VERSION, Preferences, ServerState
 from .motion.reachy_motion import ReachyMiniMotion
 from .protocol.satellite import VoiceSatelliteProtocol
 from .protocol.wakeword_assets import find_available_wake_words, get_wake_word_dirs, load_stop_model, load_wake_models
@@ -84,6 +84,23 @@ def assemble_audio_chunk(buffer: "deque[np.ndarray]", size: int) -> np.ndarray:
             buffer.appendleft(block[needed:])
             needed = 0
     return parts[0] if len(parts) == 1 else np.concatenate(parts)
+
+
+def _migrate_sensitivity_scale(data: dict[str, Any]) -> None:
+    """Upgrade sensitivity values saved under the old scale, in place.
+
+    Before the stock-anchored scale, the sliders had no effect on microWakeWord
+    models and 0.7 was the default that got written to preferences.json
+    untouched. Under the new scale 0.7 would lower e.g. okay_nabu's cutoff from
+    0.85 to 0.65, so an untouched legacy default is reset to the neutral 0.5.
+    """
+    if data.get("sensitivity_scale_version", 1) >= SENSITIVITY_SCALE_VERSION:
+        return
+    for key in ("wake_word_sensitivity", "stop_word_sensitivity"):
+        value = data.get(key)
+        if value is None or abs(float(value) - LEGACY_DEFAULT_SENSITIVITY) < 1e-6:
+            data[key] = 0.5
+    data["sensitivity_scale_version"] = SENSITIVITY_SCALE_VERSION
 
 
 class VoiceAssistantService:
@@ -740,6 +757,7 @@ class VoiceAssistantService:
 
                 valid_fields = {field.name for field in fields(Preferences)}
                 filtered = {key: value for key, value in data.items() if key in valid_fields}
+                _migrate_sensitivity_scale(filtered)
                 return Preferences(**filtered)
             except Exception as e:
                 _LOGGER.warning("Failed to load preferences: %s", e)
@@ -1018,8 +1036,12 @@ class VoiceAssistantService:
             activated = False
 
             if isinstance(wake_word, MicroWakeWord):
+                # Compare the probability ourselves: process_streaming() uses the
+                # model's fixed cutoff and would ignore the HA sensitivity slider.
+                threshold = self._sensitivity_cutoff(wake_word, self._state.preferences.wake_word_sensitivity)
                 for micro_input in ctx.micro_inputs:
-                    if wake_word.process_streaming(micro_input):
+                    prob = wake_word.process_streaming_prob(micro_input)
+                    if prob is not None and prob > threshold:
                         activated = True
             elif isinstance(wake_word, OpenWakeWord):
                 sensitivity = 1.0 - self._state.preferences.wake_word_sensitivity
@@ -1037,6 +1059,18 @@ class VoiceAssistantService:
                     # Face tracking will handle looking at user automatically
                     self._motion.on_wakeup()
                     ctx.last_active = now
+
+    @staticmethod
+    def _sensitivity_cutoff(model, sensitivity: float) -> float:
+        """Map a 0-1 sensitivity slider onto a microWakeWord probability cutoff.
+
+        Anchored on the model's own tuned ``probability_cutoff`` (e.g. 0.85 for
+        okay_nabu, 0.5 for stop), so 0.5 reproduces stock behaviour exactly and
+        each step up lowers the cutoff by the same amount. Clamped so the slider
+        can neither fire on silence nor make detection impossible.
+        """
+        stock = float(getattr(model, "probability_cutoff", 0.5))
+        return max(0.05, min(0.99, stock - (float(sensitivity) - 0.5)))
 
     def _detect_stop_word(self, ctx: AudioProcessingContext) -> None:
         """Detect stop word in the processed audio features."""
@@ -1061,8 +1095,10 @@ class VoiceAssistantService:
                 pass
 
         stopped = False
+        threshold = self._sensitivity_cutoff(self._state.stop_word, self._state.preferences.stop_word_sensitivity)
         for micro_input in ctx.micro_inputs:
-            if self._state.stop_word.process_streaming(micro_input):
+            prob = self._state.stop_word.process_streaming_prob(micro_input)
+            if prob is not None and prob > threshold:
                 stopped = True
                 break  # Stop at first detection
 

@@ -51,6 +51,11 @@ class AvailableWakeWord:
         raise ValueError(f"Unexpected wake word type: {self.type}")
 
 
+# Bumped when the meaning of the stored sensitivity values changes.
+SENSITIVITY_SCALE_VERSION = 2
+LEGACY_DEFAULT_SENSITIVITY = 0.7
+
+
 @dataclass
 class Preferences:
     active_wake_words: list[str] = field(default_factory=list)
@@ -65,11 +70,18 @@ class Preferences:
     gesture_detection_enabled: bool = False
     # Media volume persistence (0.0-1.0, controlled from Home Assistant)
     media_volume: float = 1.0
+    # Media player muted flag, persisted so a restart while muted stays muted
+    media_muted: bool = False
     # Thinking sound toggle (controlled from Home Assistant)
     thinking_sound_enabled: bool = False
-    # Wake word / stop word sensitivity (0.0-1.0, controlled from Home Assistant)
-    wake_word_sensitivity: float = 0.7
-    stop_word_sensitivity: float = 0.7
+    # Wake word / stop word sensitivity (0.0-1.0, controlled from Home Assistant).
+    # Higher = more sensitive. 0.5 reproduces each microWakeWord model's own tuned
+    # probability_cutoff; see VoiceAssistantService._sensitivity_cutoff().
+    wake_word_sensitivity: float = 0.5
+    stop_word_sensitivity: float = 0.5
+    # Version of the sensitivity scale above. Files without it predate the
+    # stock-anchored scale and stored 0.7 as the untouched default.
+    sensitivity_scale_version: int = SENSITIVITY_SCALE_VERSION
 
     def set_idle_behavior_enabled(self, enabled: bool) -> None:
         """Update the unified idle behavior toggle."""
