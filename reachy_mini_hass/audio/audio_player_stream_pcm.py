@@ -44,6 +44,16 @@ class AudioPlayerStreamPCMMixin:
             self._gstreamer_lock.release()
 
     def _push_audio_float(self, audio_float: np.ndarray, max_wait_s: float = 1.0) -> bool:
+        # The SDK cannot mix two pushed streams (it queues them back to back),
+        # so music playing under a spoken response goes through the mix bus.
+        bus = getattr(self, "_mix_bus", None)
+        if bus is not None:
+            if self._mix_role == "music":
+                audio_float = bus.music_chunk(audio_float)
+                if audio_float is None:
+                    return True  # held; the voice player pushes it mixed in
+            else:
+                audio_float = bus.voice_chunk(audio_float)
         deadline = time.monotonic() + max(0.05, max_wait_s)
         while time.monotonic() < deadline:
             if self._stop_flag.is_set():

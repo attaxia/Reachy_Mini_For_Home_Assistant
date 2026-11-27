@@ -119,6 +119,7 @@ class AudioPlayerPlaybackMixin(
             _LOGGER.error("Error playing audio: %s", e)
         finally:
             self.is_playing = False
+            self._end_voice_mix()
             if self._playlist and not self._stop_flag.is_set():
                 self._play_next()
             else:
@@ -135,6 +136,16 @@ class AudioPlayerPlaybackMixin(
                 return self._iter_obj
 
         return _ResponseAdapter(iterator)
+
+    def set_mix_bus(self, bus, role: str) -> None:
+        """Share a PlaybackMixBus with the other player; role is "music" or "voice"."""
+        self._mix_bus = bus
+        self._mix_role = role
+
+    def _end_voice_mix(self) -> None:
+        bus = getattr(self, "_mix_bus", None)
+        if bus is not None and self._mix_role == "voice":
+            bus.end_voice()
 
     def _playback_activity_changed(self) -> None:
         """Hook: is_playing changed (start/finish/pause/stop). AudioPlayer reports music."""
@@ -185,6 +196,7 @@ class AudioPlayerPlaybackMixin(
     def stop(self) -> None:
         self._stop_flag.set()
         self._flush_if_playing()
+        self._end_voice_mix()
         if self._playback_thread and self._playback_thread.is_alive():
             try:
                 self._playback_thread.join(timeout=2.0)

@@ -24,6 +24,7 @@ from reachy_mini import ReachyMini
 from .audio.audio_player import AudioPlayer
 from .audio.xvf3800_config import apply_xvf3800_startup_config_async
 from .audio.local_audio_player import LocalAudioPlayer
+from .audio.mix_bus import PlaybackMixBus
 from .core import Config
 from .core.util import get_mac
 from .models import LEGACY_DEFAULT_SENSITIVITY, SENSITIVITY_SCALE_VERSION, Preferences, ServerState
@@ -204,6 +205,10 @@ class VoiceAssistantService:
         # Create audio players with Reachy Mini reference and GStreamer lock
         music_player = AudioPlayer(self.reachy_mini, gstreamer_lock=self._gstreamer_lock)
         tts_player = LocalAudioPlayer(self.reachy_mini, gstreamer_lock=self._gstreamer_lock)
+        # Mix media-player music under spoken responses (the SDK can't mix)
+        mix_bus = PlaybackMixBus()
+        music_player.set_mix_bus(mix_bus, "music")
+        tts_player.set_mix_bus(mix_bus, "voice")
 
         # Create server state
         self._state = ServerState(
