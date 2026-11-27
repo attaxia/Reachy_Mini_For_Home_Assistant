@@ -58,6 +58,9 @@ class AudioProcessingContext:
     oww_inputs: list = field(default_factory=list)
     has_oww: bool = False
     last_active: float | None = None
+    # Whether the stop model was fed audio on the previous chunk (see
+    # _process_audio_chunk: it must be reset when feeding resumes)
+    stop_model_live: bool = False
 
 
 # Audio chunk size for consistent streaming
@@ -1061,9 +1064,18 @@ class VoiceAssistantService:
         )
 
         # Stop-word inference is only useful while there is active playback or
-        # a live voice pipeline/timer to interrupt.
+        # a live voice pipeline/timer to interrupt. The model is streaming and
+        # stateful (probability window + internal tensors), so while it is not
+        # fed its state freezes; resuming on that stale state can re-fire a
+        # previous "stop" on the very first inference, cancelling every new
+        # request in a self-perpetuating loop. Reset it whenever feeding resumes.
         if stop_context_active:
+            if not ctx.stop_model_live:
+                self._reset_stop_model()
+                ctx.stop_model_live = True
             self._detect_stop_word(ctx)
+        else:
+            ctx.stop_model_live = False
 
     def _process_features(self, ctx: AudioProcessingContext, audio_chunk: bytes) -> None:
         """Process audio features for wake word detection."""
@@ -1153,6 +1165,21 @@ class VoiceAssistantService:
                 stopped = True
                 break  # Stop at first detection
 
+        if stopped:
+            # Clear the detection out of the model so it cannot fire again on
+            # its own memory (e.g. while playback is still winding down).
+            self._reset_stop_model()
+
         if stopped and stop_context_active and (not self._state.is_muted):
             _LOGGER.info("Stop word detected - stopping playback")
             self._state.satellite.stop()
+
+    def _reset_stop_model(self) -> None:
+        """Clear the stop model's streaming state (probability window and tensors)."""
+        stop_word = self._state.stop_word if self._state is not None else None
+        if stop_word is None:
+            return
+        try:
+            stop_word.reset()
+        except Exception:
+            _LOGGER.warning("Failed to reset stop word model", exc_info=True)
