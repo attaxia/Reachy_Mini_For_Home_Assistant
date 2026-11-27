@@ -20,7 +20,7 @@ def _make_protocol():
     state = types.SimpleNamespace(
         stop_word=types.SimpleNamespace(id="stop"),
         active_wake_words=set(),
-        tts_player=types.SimpleNamespace(stop=lambda: None),
+        tts_player=types.SimpleNamespace(stop=lambda: None, is_playing=False),
         preferences=types.SimpleNamespace(thinking_sound_enabled=False),
     )
     protocol = types.SimpleNamespace(

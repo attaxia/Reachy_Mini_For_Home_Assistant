@@ -94,14 +94,21 @@ def handle_voice_event(
         protocol._tts_url = data.get("url")
         protocol._tts_played = False
         protocol._continue_conversation = False
+        protocol._run_errored = False
         protocol._reachy_on_listening()
         return
 
-    if event_type in (
-        VoiceAssistantEventType.VOICE_ASSISTANT_STT_VAD_END,
-        VoiceAssistantEventType.VOICE_ASSISTANT_STT_END,
-    ):
+    if event_type == VoiceAssistantEventType.VOICE_ASSISTANT_STT_VAD_END:
+        # End of speech - or HA's silence timeout, which sends VAD_END too
+        # (without a VAD_START). Stop streaming, but only think once STT_END
+        # confirms there is something to process.
         protocol._is_streaming_audio = False
+        return
+
+    if event_type == VoiceAssistantEventType.VOICE_ASSISTANT_STT_END:
+        protocol._is_streaming_audio = False
+        if not data.get("text", "").strip():
+            return
         protocol._reachy_on_thinking()
         # Play optional thinking sound
         if protocol.state.preferences.thinking_sound_enabled:
@@ -113,12 +120,23 @@ def handle_voice_event(
         return
 
     if event_type == VoiceAssistantEventType.VOICE_ASSISTANT_ERROR:
+        # E.g. stt-no-text-recognized when a follow-up turn is ignored. The
+        # session ends here, completely: the RUN_END that follows must not run
+        # tts_finished() too, which would schedule a second idle return
+        # (restarting the head-lowering halfway) or, with Continuous
+        # Conversation on, start yet another follow-up after every timeout.
         _LOGGER.warning("Voice pipeline error: %s", data)
+        protocol._run_errored = True
         protocol._ha_run_active = False
         protocol._pipeline_active = False
         protocol._is_streaming_audio = False
         protocol._tts_played = False
         protocol._continue_conversation = False
+        protocol._conversation_id = None
+        protocol.state.active_wake_words.discard(protocol.state.stop_word.id)
+        protocol._set_stop_word_active(False)
+        if protocol.state.tts_player.is_playing:
+            protocol.state.tts_player.stop()  # e.g. a thinking sound before an intent error
         protocol.unduck()
         protocol._reachy_on_idle()
         return
@@ -146,6 +164,10 @@ def handle_voice_event(
     if event_type == VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END:
         protocol._ha_run_active = False
         protocol._is_streaming_audio = False
+        if getattr(protocol, "_run_errored", False):
+            protocol._run_errored = False  # session already ended at ERROR
+            protocol._tts_played = False
+            return
         if not protocol._tts_played:
             protocol._pipeline_active = False
             protocol._tts_finished()

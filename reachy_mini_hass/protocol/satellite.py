@@ -101,6 +101,8 @@ class VoiceSatelliteProtocol(APIServer):
         # True between HA's RUN_START and RUN_END/ERROR: HA has a pipeline run
         # open for us and keeps waiting for mic audio until it is ended.
         self._ha_run_active = False
+        # Set by a pipeline ERROR: the session already ended, RUN_END must not end it again
+        self._run_errored = False
         self._tts_url: str | None = None
         self._tts_played = False
         self._continue_conversation = False
