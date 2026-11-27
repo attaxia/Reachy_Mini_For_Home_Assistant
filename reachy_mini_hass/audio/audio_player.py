@@ -7,6 +7,8 @@ import threading
 from collections import deque
 from typing import TYPE_CHECKING
 
+import numpy as np
+
 from .audio_player_playback import AudioPlayerPlaybackMixin
 from .audio_player_sendspin import AudioFormat, AudioPlayerSendspinMixin, ClientListener, SendspinClient
 from .audio_player_shared import _LOGGER, get_stable_client_id
@@ -69,6 +71,9 @@ class AudioPlayer(AudioPlayerSendspinMixin, AudioPlayerPlaybackMixin):
         self._music_reported_active = False
         self._music_stop_timer: threading.Timer | None = None
         self._music_activity_lock = threading.Lock()
+        # Loudness of pushed music, reported to _music_level_callback
+        self._music_level_callback: Callable[[float], None] | None = None
+        self._music_peak_rms = 0.0
 
     # Report "stopped" only after this long without music, so the head does
     # not bob between tracks or while an announcement briefly pauses music.
@@ -77,6 +82,34 @@ class AudioPlayer(AudioPlayerSendspinMixin, AudioPlayerPlaybackMixin):
     def set_music_activity_callback(self, callback: Callable[[bool], None] | None) -> None:
         """Register a callback told when music starts (True) and stops (False)."""
         self._music_activity_callback = callback
+
+    def set_music_level_callback(self, callback: Callable[[float], None] | None) -> None:
+        """Register a callback receiving the loudness (0..1) of each pushed music chunk."""
+        self._music_level_callback = callback
+
+    # Peak follower decay per chunk (~20-50 chunks/s): adapts within seconds
+    # to the track/volume, so only the music's own dynamics move the antennas.
+    MUSIC_PEAK_DECAY = 0.995
+    MUSIC_SILENCE_RMS = 1e-4
+
+    def _audio_pushed(self, audio_float) -> None:
+        callback = self._music_level_callback
+        if callback is None:
+            return
+        try:
+            rms = float(np.sqrt(np.mean(np.square(audio_float, dtype=np.float64))))
+        except Exception:
+            return
+        self._music_peak_rms = max(rms, self._music_peak_rms * self.MUSIC_PEAK_DECAY)
+        if rms < self.MUSIC_SILENCE_RMS or self._music_peak_rms <= 0.0:
+            level = 0.0
+        else:
+            # Relative to the recent peak, squared to accentuate beats
+            level = min(1.0, rms / self._music_peak_rms) ** 2
+        try:
+            callback(level)
+        except Exception:
+            _LOGGER.debug("Error in music level callback", exc_info=True)
 
     def _playback_activity_changed(self) -> None:
         # This player only plays music (TTS and announcements use the TTS player).

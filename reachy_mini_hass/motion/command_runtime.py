@@ -43,7 +43,10 @@ def handle_command(manager: "MovementManager", cmd: str, payload: Any) -> None:
         manager.state.robot_state = payload
         manager.state.last_activity_time = manager._now()
 
-        if payload == RobotState.IDLE and not manager._idle_behavior_enabled():
+        if payload == RobotState.IDLE and manager._music_active:
+            animation_name = "music"
+            manager._animation_player.set_animation(animation_name)
+        elif payload == RobotState.IDLE and not manager._idle_behavior_enabled():
             animation_name = "none"
             manager._animation_player.stop()
         else:
@@ -146,17 +149,26 @@ def handle_command(manager: "MovementManager", cmd: str, payload: Any) -> None:
 
 
 def apply_music_active(manager: "MovementManager", active: bool) -> None:
-    """Raise the head when music starts and lower it when it stops, while idle.
+    """While idle: raise the head and dance the antennas when music starts,
+    stop dancing (and lower the head again in deep sleep mode) when it stops.
 
-    During a conversation (not IDLE) nothing moves now: when the session ends,
-    on_idle/set_state consult _rest_pose_wanted() and settle accordingly. In
-    raised idle mode the head is already up, so there is nothing to do either.
+    During a conversation (not IDLE) nothing changes now: when the session
+    ends, on_idle/set_state consult _music_active / _rest_pose_wanted() and
+    settle accordingly. In raised idle mode the head is already up.
     """
     if manager._music_active == active:
         return
     manager._music_active = active
     logger.info("Music playback %s", "started" if active else "stopped")
-    if manager.state.robot_state != RobotState.IDLE or manager._idle_behavior_enabled():
+    if manager.state.robot_state != RobotState.IDLE:
+        return
+    if active:
+        manager._animation_player.set_animation("music")
+    elif manager._idle_behavior_enabled():
+        manager._animation_player.set_animation("idle")
+    else:
+        manager._animation_player.stop()
+    if manager._idle_behavior_enabled():
         return
     if active:
         manager._enqueue_command(

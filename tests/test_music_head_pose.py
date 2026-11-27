@@ -3,6 +3,7 @@
 import threading
 import types
 import unittest
+from unittest import mock
 
 from reachy_mini_hass.audio.audio_player import AudioPlayer
 from reachy_mini_hass.audio.local_audio_player import LocalAudioPlayer
@@ -100,6 +101,11 @@ def _manager(*, state=RobotState.IDLE, idle_behavior=False):
         state=types.SimpleNamespace(robot_state=state),
         commands=[],
         rests=[],
+        animations=[],
+    )
+    manager._animation_player = types.SimpleNamespace(
+        set_animation=manager.animations.append,
+        stop=lambda: manager.animations.append("none"),
     )
     manager._idle_behavior_enabled = lambda: idle_behavior
     manager._enqueue_command = lambda cmd, payload, label, timeout=0.1: manager.commands.append(payload.name)
@@ -168,6 +174,151 @@ class MusicHeadPoseTests(unittest.TestCase):
 
         self.assertIn(("neutral", 2.0), calls)
         self.assertNotIn(("rest", 2.0), calls)
+
+
+class MusicAntennaDanceTests(unittest.TestCase):
+    def test_antennas_dance_while_music_plays_in_deep_sleep_mode(self):
+        manager = _manager()
+        apply_music_active(manager, True)
+        apply_music_active(manager, False)
+
+        self.assertEqual(manager.animations, ["music", "none"])
+
+    def test_raised_idle_mode_returns_to_breathing(self):
+        manager = _manager(idle_behavior=True)
+        apply_music_active(manager, True)
+        apply_music_active(manager, False)
+
+        self.assertEqual(manager.animations, ["music", "idle"])
+
+    def test_no_animation_change_during_a_conversation(self):
+        manager = _manager(state=RobotState.LISTENING)
+        apply_music_active(manager, True)
+
+        self.assertEqual(manager.animations, [])
+
+    def test_music_animation_is_defined(self):
+        from reachy_mini_hass.motion.animation_player import AnimationPlayer
+
+        self.assertIn("music", AnimationPlayer().available_animations)
+
+
+def _envelope_manager():
+    manager = types.SimpleNamespace(_music_active=True, _music_level=0.0, _music_level_time=0.0, _music_envelope=0.0)
+    manager.clock = 100.0
+    manager._now = lambda: manager.clock
+    return manager
+
+
+class MusicEnvelopeTests(unittest.TestCase):
+    update = staticmethod(MovementManager._update_music_envelope)
+    set_level = staticmethod(MovementManager.set_music_level)
+
+    def test_follows_loudness_with_fast_attack(self):
+        manager = _envelope_manager()
+        self.set_level(manager, 1.0)
+        for _ in range(10):  # 0.1 s at 100 Hz
+            self.update(manager, 0.01)
+        self.assertGreater(manager._music_envelope, 0.6)
+
+    def test_releases_when_audio_stops_arriving(self):
+        manager = _envelope_manager()
+        self.set_level(manager, 1.0)
+        self.update(manager, 0.05)
+        manager.clock += 1.0  # paused: no chunks for 1 s
+        for _ in range(200):
+            self.update(manager, 0.01)
+        self.assertLess(manager._music_envelope, 0.05)
+
+    def test_zero_without_music(self):
+        manager = _envelope_manager()
+        manager._music_active = False
+        self.set_level(manager, 1.0)
+        self.assertEqual(self.update(manager, 0.01), 0.0)
+
+
+class MusicLevelTests(unittest.TestCase):
+    def _levels(self, player, chunks):
+        levels = []
+        player.set_music_level_callback(levels.append)
+        for chunk in chunks:
+            player._audio_pushed(chunk)
+        return levels
+
+    def test_level_is_relative_to_recent_peak_so_volume_does_not_matter(self):
+        import numpy as np
+
+        loud, quiet = AudioPlayer(None), AudioPlayer(None)
+        beat = [np.full(512, 0.5, np.float32), np.full(512, 0.1, np.float32)]
+        loud_levels = self._levels(loud, beat * 3)
+        quiet_levels = self._levels(quiet, [c * 0.1 for c in beat] * 3)
+
+        for a, b in zip(loud_levels, quiet_levels, strict=True):
+            self.assertAlmostEqual(a, b, places=5)
+        self.assertAlmostEqual(loud_levels[-2], 1.0, places=2)  # the beat
+        self.assertLess(loud_levels[-1], 0.1)  # between beats
+
+    def test_silence_is_zero(self):
+        import numpy as np
+
+        levels = self._levels(AudioPlayer(None), [np.full(512, 0.5, np.float32), np.zeros(512, np.float32)])
+        self.assertEqual(levels[-1], 0.0)
+
+    def test_tts_player_reports_no_music_level(self):
+        LocalAudioPlayer(None)._audio_pushed([0.5] * 10)  # no-op hook, must not fail
+
+
+class UpdateAnimationGateTests(unittest.TestCase):
+    """The control loop used to zero all antenna animation while idle in deep sleep mode."""
+
+    def setUp(self):
+        from reachy_mini_hass.motion import animation_player
+
+        # AnimationPlayer runs on the wall clock; drive it with the simulated one.
+        self.clock = [0.0]
+        patcher = mock.patch.object(animation_player, "time", types.SimpleNamespace(perf_counter=lambda: self.clock[0]))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _manager(self, *, music):
+        from reachy_mini_hass.motion.animation_player import AnimationPlayer
+        from reachy_mini_hass.motion.state_machine import MovementState
+
+        player = AnimationPlayer()
+        player.set_animation("music" if music else "idle")
+        m = types.SimpleNamespace(
+            state=MovementState(robot_state=RobotState.IDLE),
+            _pending_action=None,
+            _idle_action_queue=[],
+            _idle_action_animation_suppression=0.0,
+            _idle_motion_enabled=False,
+            _idle_antenna_enabled=False,
+            _music_active=music,
+            _music_level=1.0,
+            _music_envelope=0.0,
+            _animation_player=player,
+        )
+        m.clock = 0.0
+        m._now = lambda: m.clock
+        m._music_level_time = 0.0
+        m._update_music_envelope = lambda dt: MovementManager._update_music_envelope(m, dt)
+        return m
+
+    def _run(self, m, seconds=3.0, dt=0.01):
+        peak = 0.0
+        for _ in range(int(seconds / dt)):
+            m.clock += dt
+            self.clock[0] = m.clock
+            m._music_level_time = m.clock  # audio keeps arriving
+            MovementManager._update_animation(m, dt)
+            peak = max(peak, abs(m.state.anim_antenna_left))
+        return peak
+
+    def test_antennas_move_with_music_in_deep_sleep_idle(self):
+        self.assertGreater(self._run(self._manager(music=True)), 0.2)
+
+    def test_antennas_still_without_music_in_deep_sleep_idle(self):
+        self.assertEqual(self._run(self._manager(music=False)), 0.0)
 
 
 if __name__ == "__main__":

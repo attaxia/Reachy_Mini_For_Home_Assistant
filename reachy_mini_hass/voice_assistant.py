@@ -241,6 +241,7 @@ class VoiceAssistantService:
             _LOGGER.info("Idle behavior restored from preferences: %s", idle_enabled)
             # Raise the head while Sendspin music plays, lower it again after
             music_player.set_music_activity_callback(self._motion.movement_manager.set_music_active)
+            music_player.set_music_level_callback(self._motion.movement_manager.set_music_level)
 
         # Start Reachy Mini media system
         try:

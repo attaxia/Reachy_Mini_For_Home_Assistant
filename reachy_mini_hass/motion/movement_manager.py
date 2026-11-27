@@ -78,6 +78,11 @@ FACE_TRACKING_ANIMATION_BLEND = 0.35
 IDLE_ACTION_ANIMATION_BLEND_DURATION = 0.4  # Slightly longer fade avoids visible idle/action handoff steps
 IDLE_ACTION_ANTENNA_SUPPRESSION = 0.25  # Keep idle antenna motion mostly continuous during idle actions
 
+# Music antenna dance: envelope of the music loudness that scales the antennas
+MUSIC_ENVELOPE_ATTACK_S = 0.08  # follow beats quickly
+MUSIC_ENVELOPE_RELEASE_S = 0.5  # settle gently between them
+MUSIC_LEVEL_STALE_S = 0.5  # no audio pushed for this long (paused) -> antennas still
+
 
 def _smoothstep(value: float) -> float:
     """Return a smooth ease-in-out factor in the 0..1 range."""
@@ -287,6 +292,11 @@ class MovementManager:
         # Music (Sendspin) is playing: hold the head up instead of the deep
         # sleep rest pose while idle (see set_music_active)
         self._music_active = False
+        # Loudness of the music being played (0..1, from AudioPlayer) and the
+        # smoothed envelope that scales the "music" antenna animation
+        self._music_level = 0.0
+        self._music_level_time = 0.0
+        self._music_envelope = 0.0
         self._idle_rest_head_pitch_rad = math.radians(float(DEFAULT_IDLE_REST_POSE["pitch_deg"]))
         self._idle_rest_head_yaw_rad = math.radians(float(DEFAULT_IDLE_REST_POSE["yaw_deg"]))
         self._idle_rest_head_roll_rad = math.radians(float(DEFAULT_IDLE_REST_POSE["roll_deg"]))
@@ -654,6 +664,26 @@ class MovementManager:
     def is_music_active(self) -> bool:
         return self._music_active
 
+    def set_music_level(self, level: float) -> None:
+        """Thread-safe: latest loudness (0..1) of the music being played.
+
+        Called per pushed audio chunk, so it bypasses the command queue: a
+        float store is atomic and the control loop only reads it.
+        """
+        self._music_level = float(level)
+        self._music_level_time = self._now()
+
+    def _update_music_envelope(self, dt: float) -> float:
+        """Smooth the music level: fast attack, slower release, silence when no audio arrives."""
+        if not self._music_active:
+            self._music_envelope = 0.0
+            return 0.0
+        fresh = (self._now() - self._music_level_time) < MUSIC_LEVEL_STALE_S
+        target = self._music_level if fresh else 0.0
+        tau = MUSIC_ENVELOPE_ATTACK_S if target > self._music_envelope else MUSIC_ENVELOPE_RELEASE_S
+        self._music_envelope += (target - self._music_envelope) * min(1.0, dt / tau)
+        return self._music_envelope
+
     def _rest_pose_wanted(self) -> bool:
         """Whether idle should mean the low deep sleep rest pose.
 
@@ -957,7 +987,12 @@ class MovementManager:
                 self._idle_action_animation_suppression - fade_step,
             )
 
-        if self.state.robot_state == RobotState.IDLE and not self._idle_motion_enabled:
+        # While music plays the idle robot dances its antennas ("music"
+        # animation, picked in set_state/apply_music_active), in both idle modes.
+        music_idle = self.state.robot_state == RobotState.IDLE and self._music_active
+        music_scale = self._update_music_envelope(dt_safe)
+
+        if self.state.robot_state == RobotState.IDLE and not self._idle_motion_enabled and not music_idle:
             self.state.anim_pitch = 0.0
             self.state.anim_yaw = 0.0
             self.state.anim_roll = 0.0
@@ -980,7 +1015,9 @@ class MovementManager:
         self.state.anim_x = offsets["x"] * idle_animation_scale
         self.state.anim_y = offsets["y"] * idle_animation_scale
         self.state.anim_z = offsets["z"] * idle_animation_scale
-        if self.state.robot_state != RobotState.IDLE or self._idle_antenna_enabled:
+        if music_idle:
+            antenna_animation_scale *= music_scale
+        if self.state.robot_state != RobotState.IDLE or self._idle_antenna_enabled or music_idle:
             self.state.anim_antenna_left = offsets["antenna_left"] * antenna_animation_scale
             self.state.anim_antenna_right = offsets["antenna_right"] * antenna_animation_scale
         else:

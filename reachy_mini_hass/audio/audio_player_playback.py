@@ -139,6 +139,9 @@ class AudioPlayerPlaybackMixin(
     def _playback_activity_changed(self) -> None:
         """Hook: is_playing changed (start/finish/pause/stop). AudioPlayer reports music."""
 
+    def _audio_pushed(self, audio_float) -> None:
+        """Hook: a chunk was pushed to the speaker. AudioPlayer reports its loudness."""
+
     def _on_playback_finished(self) -> None:
         self.is_playing = False
         self._playback_activity_changed()

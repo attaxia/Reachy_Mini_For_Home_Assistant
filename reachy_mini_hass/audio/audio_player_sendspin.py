@@ -155,8 +155,10 @@ class AudioPlayerSendspinMixin:
             self.reachy_mini.media.push_audio_sample(audio_float)
         except Exception:
             _LOGGER.exception("Failed to push Sendspin audio chunk")
+            return
         finally:
             self._gstreamer_lock.release()
+        self._audio_pushed(audio_float)
 
     def _stop_sendspin_output(self) -> None:
         if self.reachy_mini is None:

@@ -53,9 +53,10 @@ class AudioPlayerStreamPCMMixin:
                 continue
             try:
                 self.reachy_mini.media.push_audio_sample(audio_float)
-                return True
             finally:
                 self._gstreamer_lock.release()
+            self._audio_pushed(audio_float)
+            return True
         return False
 
     def _stream_pcm_response(self, response, content_type: str) -> bool:
