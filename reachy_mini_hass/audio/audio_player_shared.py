@@ -16,47 +16,40 @@ SENDSPIN_SCHEDULE_AHEAD_LIMIT_US = 2_000_000
 
 
 def stop_playback_keep_mic(reachy_mini) -> None:
-    """Stop SDK audio playback without interrupting microphone capture.
+    """Stop SDK audio playback without touching the shared mic pipeline.
 
     The SDK runs mic capture and push-based playback (TTS, Sendspin) in ONE
-    GStreamer pipeline, and ``media.stop_playing()`` sets that whole pipeline
-    to NULL. Restarting capture afterwards works, but leaves a mic gap every
-    time playback stops - including right when the wake chime starts, which
-    clips the start of whatever the user says after the wake word.
+    GStreamer pipeline, so neither of its stop paths is usable mid-session:
 
-    Instead flush without stopping the pipeline (the SDK's barge-in path, as
-    the upstream conversation app does, see ha-china 4a5499c):
+    - ``media.stop_playing()`` sets the whole pipeline to NULL; restarting
+      capture afterwards leaves a mic gap that clips speech right after the
+      wake word (the chime starts with a stop).
+    - ``audio.clear_player()`` flushes and re-pushes the mixer segment; on the
+      robot's GStreamer that leaves the pipeline logging
+      ``gst_segment_to_stream_time`` CRITICALs for every buffer (~200/s, even
+      when idle) until it is restarted.
 
-    - ``audio.clear_player()`` drops queued push-path audio;
-    - ``play_sound()`` files (wake chime, timer) run in a separate playbin the
-      SDK frees on replacement but exposes no public stop for, so stop it via
-      ``audio._sound`` when present; that never touches the mic pipeline.
-
-    Older SDKs without ``clear_player`` fall back to stop + capture restart.
-    Every mid-session playback stop MUST go through this helper; only
-    shutdown/suspend paths may call ``stop_playing`` directly.
+    So only stop what is actually producing sound outside the pipeline: the
+    separate ``play_sound`` playbin (wake chime, timer), which the SDK exposes
+    no public stop for. Push-based players stop by no longer pushing (their
+    stop flag / cleared queue); the <= ~0.5 s already queued (real-time push
+    preroll + sink latency) plays out. Backends without that playbin fall back
+    to stop + capture restart. Only shutdown/suspend paths may call
+    ``stop_playing`` directly.
     """
     media = reachy_mini.media
-    audio = getattr(media, "audio", None)
-    clear_player = getattr(audio, "clear_player", None)
-    if not callable(clear_player):
+    sound = getattr(getattr(media, "audio", None), "_sound", None)
+    if sound is None:
         media.stop_playing()
         try:
             media.start_recording()
         except Exception:
             _LOGGER.warning("Failed to re-arm mic capture after stop_playing", exc_info=True)
         return
-
     try:
-        clear_player()
+        sound.stop()
     except Exception:
-        _LOGGER.debug("clear_player failed", exc_info=True)
-    sound = getattr(audio, "_sound", None)
-    if sound is not None:
-        try:
-            sound.stop()
-        except Exception:
-            _LOGGER.debug("Failed to stop play_sound playbin", exc_info=True)
+        _LOGGER.debug("Failed to stop play_sound playbin", exc_info=True)
 
 
 def sniff_audio_content_type(audio_bytes: bytes) -> str:

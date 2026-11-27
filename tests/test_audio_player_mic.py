@@ -1,7 +1,8 @@
-"""The SDK shares one GStreamer pipeline between mic capture and playback:
-media.stop_playing() sets it to NULL, cutting the microphone. These tests pin
-the app-side rule: mid-session playback stops flush instead (clear_player and
-the play_sound playbin) and never stop the shared pipeline.
+"""The SDK shares one GStreamer pipeline between mic capture and playback.
+media.stop_playing() sets it to NULL (mic gap) and clear_player() leaves it
+logging GStreamer CRITICALs per buffer. These tests pin the app-side rule:
+mid-session stops only stop the separate play_sound playbin and never touch
+the shared pipeline.
 """
 
 import types
@@ -23,38 +24,24 @@ def _media_with_audio(calls, *, sound=True):
 
 
 class StopPlaybackKeepMicTests(unittest.TestCase):
-    def test_flushes_without_stopping_the_shared_pipeline(self):
+    def test_only_stops_the_sound_playbin(self):
         calls = []
         stop_playback_keep_mic(types.SimpleNamespace(media=_media_with_audio(calls)))
 
-        self.assertEqual(calls, ["clear_player", "sound.stop"])
-        self.assertNotIn("stop_playing", calls)
+        self.assertEqual(calls, ["sound.stop"])  # never clear_player / stop_playing
 
-    def test_works_without_sound_playbin(self):
-        calls = []
-        stop_playback_keep_mic(types.SimpleNamespace(media=_media_with_audio(calls, sound=False)))
-
-        self.assertEqual(calls, ["clear_player"])
-
-    def test_flush_errors_do_not_raise(self):
+    def test_sound_stop_errors_do_not_raise(self):
         def boom():
-            raise RuntimeError("no appsrc yet")
+            raise RuntimeError("playbin gone")
 
         media = _media_with_audio([])
-        media.audio.clear_player = boom
         media.audio._sound.stop = boom
 
         stop_playback_keep_mic(types.SimpleNamespace(media=media))  # must not raise
 
-    def test_old_sdk_falls_back_to_stop_and_rearm(self):
+    def test_backend_without_playbin_falls_back_to_stop_and_rearm(self):
         calls = []
-        media = types.SimpleNamespace(
-            audio=types.SimpleNamespace(),  # no clear_player
-            stop_playing=lambda: calls.append("stop_playing"),
-            start_recording=lambda: calls.append("start_recording"),
-        )
-
-        stop_playback_keep_mic(types.SimpleNamespace(media=media))
+        stop_playback_keep_mic(types.SimpleNamespace(media=_media_with_audio(calls, sound=False)))
 
         self.assertEqual(calls, ["stop_playing", "start_recording"])
 
@@ -108,7 +95,7 @@ class FlushOnlyWhenPlayingTests(unittest.TestCase):
         player.is_playing = True
         player.stop()
 
-        self.assertEqual(calls, ["clear_player", "sound.stop"])
+        self.assertEqual(calls, ["sound.stop"])
         self.assertFalse(player.is_playing)
 
     def test_sendspin_flushes_only_after_it_pushed_audio(self):
@@ -121,7 +108,7 @@ class FlushOnlyWhenPlayingTests(unittest.TestCase):
 
         player._sendspin_playback_started = True
         player._stop_sendspin_output()
-        self.assertEqual(calls, ["clear_player", "sound.stop"])
+        self.assertEqual(calls, ["sound.stop"])
         self.assertFalse(player._sendspin_playback_started)
 
 

@@ -154,10 +154,8 @@ class AudioPlayerPlaybackMixin(
         return bool(self.is_playing or (thread is not None and thread.is_alive()))
 
     def _flush_if_playing(self) -> None:
-        # Flushing an idle player is pointless and not free: clear_player()
-        # pauses the shared capture+playback pipeline and every flush logs
-        # GStreamer "Internal data flow problem" warnings. Every play() calls
-        # stop() first (each wake chime, each TTS start), so skip when idle.
+        # Every play() calls stop() first (each wake chime, each TTS start);
+        # an idle player has nothing to stop, so skip the SDK call entirely.
         if not self._has_active_playback():
             return
         try:
