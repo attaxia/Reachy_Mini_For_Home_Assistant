@@ -15,7 +15,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from queue import Queue
+from queue import Queue, SimpleQueue
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -33,6 +33,8 @@ from .protocol.zeroconf import HomeAssistantZeroconf, get_default_friendly_name
 from .vision.camera_server import MJPEGCameraServer
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from pymicro_wakeword import MicroWakeWord
     from pyopen_wakeword import OpenWakeWord
 
@@ -145,6 +147,10 @@ class VoiceAssistantService:
 
         # Robot services pause/resume tracking (without RobotStateMonitor)
         self._robot_services_paused = threading.Event()  # Set when services should pause
+        # Single FIFO worker for slow media-lifecycle work (see _run_media_heavy)
+        self._media_tasks: SimpleQueue[Callable[[], None]] = SimpleQueue()
+        self._media_worker: threading.Thread | None = None
+        self._media_worker_lock = threading.Lock()
         self._robot_services_resumed = threading.Event()  # Event-driven resume signaling
         self._robot_services_resumed.set()  # Start in resumed state
 
@@ -456,9 +462,7 @@ class VoiceAssistantService:
         self._robot_services_resumed.clear()
         self._set_services_state(suspended=True)
         self._clear_audio_buffer()
-        self._suspend_satellite()
-        self._set_audio_players_suspended(True)
-        self._stop_media_system()
+        self._run_media_heavy(self._suspend_media_heavy)
 
         _LOGGER.info("Voice services suspended - camera and motion remain active")
 
@@ -467,12 +471,50 @@ class VoiceAssistantService:
         _LOGGER.info("Resuming voice services (%s)", reason)
         self._robot_services_paused.clear()
         self._set_services_state(suspended=False)
-        self._start_media_system()
         self._resume_satellite()
-        self._set_audio_players_suspended(False)
+        self._run_media_heavy(self._resume_media_heavy)
         self._robot_services_resumed.set()
 
         _LOGGER.info("Voice services resumed - camera and motion remained active")
+
+    def _run_media_heavy(self, task: Callable[[], None]) -> None:
+        """Run slow media-lifecycle work off the calling (event-loop) thread.
+
+        Satellite suspend joins playback threads (up to 2s) and media restart
+        sleeps and probes capture (up to ~1.7s); on the ESPHome event loop that
+        stalls every protocol message. Flags stay synchronous in the callers so
+        entities and the audio loop react at once; only the slow part runs here.
+
+        All tasks go through ONE worker thread in submission order, so rapid
+        mute/unmute can never finish with a stale suspend running last (a lock
+        shared by per-task threads would not guarantee that order).
+        """
+        self._media_tasks.put(task)
+        with self._media_worker_lock:
+            if self._media_worker is None or not self._media_worker.is_alive():
+                self._media_worker = threading.Thread(
+                    target=self._media_worker_loop, name="media-lifecycle", daemon=True
+                )
+                self._media_worker.start()
+
+    def _media_worker_loop(self) -> None:
+        while True:
+            task = self._media_tasks.get()
+            try:
+                task()
+            except Exception:
+                _LOGGER.exception("Media lifecycle task failed")
+
+    def _suspend_media_heavy(self) -> None:
+        self._suspend_satellite()
+        self._set_audio_players_suspended(True)
+        self._stop_media_system()
+
+    def _resume_media_heavy(self) -> None:
+        if not self._running:
+            return  # stop() already tore media down; don't restart it
+        self._start_media_system()
+        self._set_audio_players_suspended(False)
 
     def _suspend_non_esphome_services(self, reason: str) -> None:
         """Suspend all non-ESPHome services."""
@@ -496,9 +538,7 @@ class VoiceAssistantService:
             except Exception as e:
                 _LOGGER.warning("Error suspending motion: %s", e)
 
-        self._suspend_satellite()
-        self._set_audio_players_suspended(True)
-        self._stop_media_system()
+        self._run_media_heavy(self._suspend_media_heavy)
 
         _LOGGER.info("Services suspended - ESPHome only")
 
@@ -507,7 +547,6 @@ class VoiceAssistantService:
         _LOGGER.info("Resuming non-ESPHome services (%s)", reason)
         self._robot_services_paused.clear()
         self._set_services_state(suspended=False)
-        self._start_media_system()
 
         if self._camera_server is not None and self._state.camera_enabled:
             try:
@@ -524,7 +563,7 @@ class VoiceAssistantService:
                 _LOGGER.warning("Error resuming motion: %s", e)
 
         self._resume_satellite()
-        self._set_audio_players_suspended(False)
+        self._run_media_heavy(self._resume_media_heavy)
         self._robot_services_resumed.set()
 
         _LOGGER.info("All services resumed - system fully operational")
@@ -598,14 +637,6 @@ class VoiceAssistantService:
                 _LOGGER.info("Media system restarted")
         except Exception as e:
             _LOGGER.warning("Failed to restart media: %s", e)
-
-    def _on_robot_disconnected(self) -> None:
-        """Called when robot connection is lost."""
-        self._suspend_non_esphome_services(reason="robot_disconnected")
-
-    def _on_robot_connected(self) -> None:
-        """Called when robot connection is restored."""
-        self._resume_non_esphome_services(reason="robot_connected")
 
     async def _on_ha_connected(self) -> None:
         """Called when Home Assistant connects."""
