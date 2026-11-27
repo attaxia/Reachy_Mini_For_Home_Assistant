@@ -20,6 +20,15 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
+# Content types for bundled sound files played through the push path
+_LOCAL_CONTENT_TYPES = {
+    ".flac": "audio/flac",
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+}
+
+
 class AudioPlayerPlaybackMixin(
     AudioPlayerLocalMixin,
     AudioPlayerStreamDecodedMixin,
@@ -127,13 +136,6 @@ class AudioPlayerPlaybackMixin(
             else:
                 self._on_playback_finished()
 
-    _LOCAL_CONTENT_TYPES = {
-        ".flac": "audio/flac",
-        ".wav": "audio/wav",
-        ".mp3": "audio/mpeg",
-        ".ogg": "audio/ogg",
-    }
-
     def _play_local_file_pushed(self, file_path: str) -> bool:
         """Play a bundled sound (wake chime, timer, thinking) through the push path.
 
@@ -146,7 +148,7 @@ class AudioPlayerPlaybackMixin(
         from pathlib import Path
 
         path = Path(file_path)
-        content_type = self._LOCAL_CONTENT_TYPES.get(path.suffix.lower(), "")
+        content_type = _LOCAL_CONTENT_TYPES.get(path.suffix.lower(), "")
         try:
             audio_bytes = path.read_bytes()
         except OSError as e:
