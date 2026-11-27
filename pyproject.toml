@@ -26,7 +26,9 @@ dependencies = [
     "pyopen-wakeword>=1.0.0,<2.0.0",
 
     # ESPHome protocol (communication with Home Assistant)
-    "aioesphomeapi>=43.10.1",
+    # Only public aioesphomeapi APIs are used (we own the wire codec); the range
+    # matches the lines verified against HA 2026.8+ (which bundles 46.x).
+    "aioesphomeapi>=45.10,<47",
     "zeroconf>=0.131,<1",
     "websockets>=12,<16",
     "aiohttp>=3.9.0",
@@ -42,7 +44,9 @@ dependencies = [
 
     # Compatibility with system packages (gradio, etc.)
     "pillow>=10.0,<12.0",
-    "pydantic>=2.0,<=2.12.5",
+    # Same range as reachy-mini itself; a tighter cap would force a downgrade
+    # in the robot's shared apps venv.
+    "pydantic>=2.12.5,<3.0.0",
     "requests>=2.33.0",
 
     # Loads optional developer settings (e.g. remote logging) from a

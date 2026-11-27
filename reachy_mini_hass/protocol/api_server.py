@@ -7,7 +7,6 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 # pylint: disable=no-name-in-module
-from aioesphomeapi._frame_helper.packets import make_plain_text_packets
 from aioesphomeapi.api_pb2 import (  # type: ignore[attr-defined]
     AuthenticationRequest,
     AuthenticationResponse,
@@ -19,8 +18,9 @@ from aioesphomeapi.api_pb2 import (  # type: ignore[attr-defined]
     PingResponse,
     VoiceAssistantAudio,
 )
-from aioesphomeapi.core import MESSAGE_TYPE_TO_PROTO
 from google.protobuf import message
+
+from .esphome_codec import MESSAGE_TYPE_TO_PROTO, encode_packets
 
 PROTO_TO_MESSAGE_TYPE = {v: k for k, v in MESSAGE_TYPE_TO_PROTO.items()}
 
@@ -49,7 +49,12 @@ class APIServer(asyncio.Protocol):
 
     def process_packet(self, msg_type: int, packet_data: bytes) -> None:
         try:
-            msg_class = MESSAGE_TYPE_TO_PROTO[msg_type]
+            msg_class = MESSAGE_TYPE_TO_PROTO.get(msg_type)
+            if msg_class is None:
+                # A message type newer than our aioesphomeapi knows (newer HA):
+                # skip it instead of tearing the whole connection down.
+                _LOGGER.debug("Ignoring unknown ESPHome message type %s", msg_type)
+                return
             msg_inst = msg_class.FromString(packet_data)
             _LOGGER.debug("Received message: %s", msg_class.__name__)
 
@@ -122,8 +127,12 @@ class APIServer(asyncio.Protocol):
 
         try:
             packets = [(PROTO_TO_MESSAGE_TYPE[msg.__class__], msg.SerializeToString()) for msg in msgs]
-            packet_bytes = make_plain_text_packets(packets)
-            self._writelines(packet_bytes)
+        except KeyError:
+            _LOGGER.exception("Attempted to send a message with an unknown protobuf class")
+            return
+
+        try:
+            self._writelines([encode_packets(packets)])
         except (IndexError, OSError, BrokenPipeError, ConnectionResetError) as e:
             _LOGGER.warning(
                 "Error sending message (%s): %s - connection may be lost",
