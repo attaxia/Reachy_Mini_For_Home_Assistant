@@ -30,7 +30,7 @@ class SensitivityCutoffTests(unittest.TestCase):
 class SensitivityMigrationTests(unittest.TestCase):
     def test_untouched_legacy_default_is_reset_to_neutral(self):
         data = {"wake_word_sensitivity": 0.7, "stop_word_sensitivity": 0.7}
-        _migrate_sensitivity_scale(data)
+        self.assertTrue(_migrate_sensitivity_scale(data))
         self.assertEqual(data["wake_word_sensitivity"], 0.5)
         self.assertEqual(data["stop_word_sensitivity"], 0.5)
         self.assertEqual(data["sensitivity_scale_version"], SENSITIVITY_SCALE_VERSION)
@@ -43,13 +43,31 @@ class SensitivityMigrationTests(unittest.TestCase):
 
     def test_current_scale_is_left_alone(self):
         data = {"wake_word_sensitivity": 0.7, "sensitivity_scale_version": SENSITIVITY_SCALE_VERSION}
-        _migrate_sensitivity_scale(data)
+        self.assertFalse(_migrate_sensitivity_scale(data))
         self.assertEqual(data["wake_word_sensitivity"], 0.7)
 
     def test_fresh_preferences_use_current_scale(self):
         prefs = Preferences()
         self.assertEqual(prefs.wake_word_sensitivity, 0.5)
         self.assertEqual(prefs.sensitivity_scale_version, SENSITIVITY_SCALE_VERSION)
+
+
+class LoadPreferencesMigrationTests(unittest.TestCase):
+    def test_migrated_preferences_are_written_back(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "preferences.json"
+            path.write_text(json.dumps({"wake_word_sensitivity": 0.7, "stop_word_sensitivity": 0.7}))
+
+            prefs = VoiceAssistantService._load_preferences(None, path)
+            saved = json.loads(path.read_text())
+
+        self.assertEqual(prefs.wake_word_sensitivity, 0.5)
+        self.assertEqual(saved["wake_word_sensitivity"], 0.5)
+        self.assertEqual(saved["sensitivity_scale_version"], SENSITIVITY_SCALE_VERSION)
 
 
 class _Player:

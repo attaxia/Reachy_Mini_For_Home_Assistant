@@ -13,7 +13,7 @@ import logging
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from queue import Queue, SimpleQueue
 from typing import TYPE_CHECKING, Any
@@ -89,21 +89,23 @@ def assemble_audio_chunk(buffer: "deque[np.ndarray]", size: int) -> np.ndarray:
     return parts[0] if len(parts) == 1 else np.concatenate(parts)
 
 
-def _migrate_sensitivity_scale(data: dict[str, Any]) -> None:
+def _migrate_sensitivity_scale(data: dict[str, Any]) -> bool:
     """Upgrade sensitivity values saved under the old scale, in place.
 
     Before the stock-anchored scale, the sliders had no effect on microWakeWord
     models and 0.7 was the default that got written to preferences.json
     untouched. Under the new scale 0.7 would lower e.g. okay_nabu's cutoff from
     0.85 to 0.65, so an untouched legacy default is reset to the neutral 0.5.
+    Returns True when ``data`` was changed and should be saved back.
     """
     if data.get("sensitivity_scale_version", 1) >= SENSITIVITY_SCALE_VERSION:
-        return
+        return False
     for key in ("wake_word_sensitivity", "stop_word_sensitivity"):
         value = data.get(key)
         if value is None or abs(float(value) - LEGACY_DEFAULT_SENSITIVITY) < 1e-6:
             data[key] = 0.5
     data["sensitivity_scale_version"] = SENSITIVITY_SCALE_VERSION
+    return True
 
 
 class VoiceAssistantService:
@@ -793,8 +795,21 @@ class VoiceAssistantService:
 
                 valid_fields = {field.name for field in fields(Preferences)}
                 filtered = {key: value for key, value in data.items() if key in valid_fields}
-                _migrate_sensitivity_scale(filtered)
-                return Preferences(**filtered)
+                migrated = _migrate_sensitivity_scale(filtered)
+                preferences = Preferences(**filtered)
+                if migrated:
+                    _LOGGER.info(
+                        "Migrated sensitivity preferences to scale v%d (wake=%.2f, stop=%.2f)",
+                        SENSITIVITY_SCALE_VERSION,
+                        preferences.wake_word_sensitivity,
+                        preferences.stop_word_sensitivity,
+                    )
+                    try:
+                        with open(preferences_path, "w", encoding="utf-8") as f:
+                            json.dump(asdict(preferences), f, ensure_ascii=False, indent=4)
+                    except OSError as e:
+                        _LOGGER.warning("Could not save migrated preferences: %s", e)
+                return preferences
             except Exception as e:
                 _LOGGER.warning("Failed to load preferences: %s", e)
 
