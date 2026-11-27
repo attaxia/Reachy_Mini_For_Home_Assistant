@@ -84,6 +84,13 @@ class VoiceConfig:
     # assistant's own TTS playback and self-triggering wake word detection.
     continue_conversation_settle_delay: float = 0.5  # seconds
 
+    # After a response that does not continue the conversation, wait this long
+    # before lowering the head to the idle/rest pose. Covers the TTS tail that
+    # is still in the audio pipeline when playback reports done (~0.35 s
+    # preroll + sink latency); longer makes the robot look like it is still
+    # listening while the mic is already closed.
+    idle_return_delay: float = 1.0  # seconds
+
     # Watchdog: max wait between sending VoiceAssistantRequest and the first
     # pipeline event from Home Assistant before abandoning the pipeline.
     pipeline_start_timeout: float = 30.0  # seconds
@@ -296,6 +303,7 @@ class Config:
         cls.voice.continue_conversation_settle_delay = _env_float(
             "REACHY_VOICE_CONTINUE_CONVERSATION_SETTLE_DELAY", cls.voice.continue_conversation_settle_delay
         )
+        cls.voice.idle_return_delay = _env_float("REACHY_VOICE_IDLE_RETURN_DELAY", cls.voice.idle_return_delay)
         cls.voice.pipeline_start_timeout = _env_float(
             "REACHY_VOICE_PIPELINE_START_TIMEOUT", cls.voice.pipeline_start_timeout
         )
@@ -427,6 +435,7 @@ class Config:
             },
             "voice": {
                 "continue_conversation_settle_delay": cls.voice.continue_conversation_settle_delay,
+                "idle_return_delay": cls.voice.idle_return_delay,
                 "pipeline_start_timeout": cls.voice.pipeline_start_timeout,
                 "pipeline_event_timeout": cls.voice.pipeline_event_timeout,
             },

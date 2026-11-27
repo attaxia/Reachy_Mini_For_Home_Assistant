@@ -19,6 +19,7 @@ from google.protobuf import message
 from pymicro_wakeword import MicroWakeWord
 from pyopen_wakeword import OpenWakeWord
 
+from ..core.config import Config
 from ..entities.event_emotion_mapper import BuiltinBehaviorController, EventEmotionMapper
 from ..models import AvailableWakeWord, ServerState
 from ..reachy_controller import ReachyController
@@ -70,7 +71,6 @@ from .voice_pipeline import (
 from .wakeword_assets import download_external_wake_word
 
 _LOGGER = logging.getLogger(__name__)
-IDLE_RETURN_DELAY_S = 10.0
 
 try:
     _AIOESPHOMEAPI_VERSION = importlib.metadata.version("aioesphomeapi")
@@ -338,7 +338,7 @@ class VoiceSatelliteProtocol(APIServer):
         cancel_delayed_continue_conversation(self)
 
     def _schedule_delayed_idle_return(self) -> None:
-        schedule_delayed_idle_return(self, IDLE_RETURN_DELAY_S)
+        schedule_delayed_idle_return(self, Config.voice.idle_return_delay)
 
     def _set_face_tracking_for_state(self, enabled: bool, context: str) -> None:
         from .motion_bridge import set_face_tracking_for_state
