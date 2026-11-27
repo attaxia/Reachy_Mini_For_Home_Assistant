@@ -18,6 +18,8 @@ from .audio_player_shared import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from aiosendspin.models.core import ServerStatePayload, StreamStartMessage
 
 try:
@@ -357,8 +359,30 @@ class AudioPlayerSendspinMixin:
         self._sendspin_enabled = False
         self._sendspin_client = None
         self._sendspin_url = None
-        self._sendspin_stream_active = False
+        self._set_sendspin_stream_active(False)
         self._reset_sendspin_stream_state(stop_output=True)
+
+    def set_music_activity_callback(self, callback: Callable[[bool], None] | None) -> None:
+        """Register a callback told when Sendspin music starts (True) and stops (False)."""
+        self._music_activity_callback = callback
+
+    def _set_sendspin_stream_active(self, active: bool) -> None:
+        """Track the stream state and report changes to the music activity callback.
+
+        A wake word only pauses Sendspin (pause_sendspin) and keeps the stream
+        active, so the robot stays upright through the conversation and the
+        music resumes afterwards.
+        """
+        if self._sendspin_stream_active == active:
+            return
+        self._sendspin_stream_active = active
+        _LOGGER.info("Sendspin stream %s", "active" if active else "inactive")
+        callback = self._music_activity_callback
+        if callback is not None:
+            try:
+                callback(active)
+            except Exception:
+                _LOGGER.exception("Error in music activity callback")
 
     def pause_sendspin(self) -> None:
         if self._sendspin_paused and not self._sendspin_stream_active:
@@ -535,7 +559,7 @@ class AudioPlayerSendspinMixin:
     def _on_sendspin_stream_start(self, client: SendspinClient, message: StreamStartMessage) -> None:
         if self._sendspin_client is not client:
             return
-        self._sendspin_stream_active = True
+        self._set_sendspin_stream_active(True)
         self._reset_sendspin_stream_state(stop_output=True)
         player = getattr(message.payload, "player", None)
         if player is None:
@@ -553,7 +577,7 @@ class AudioPlayerSendspinMixin:
         if self._sendspin_client is not client:
             return
         if roles is None or "player" in roles:
-            self._sendspin_stream_active = False
+            self._set_sendspin_stream_active(False)
             self._reset_sendspin_stream_state(stop_output=True)
             self._sendspin_metadata_title = None
             self._sendspin_metadata_artist = None
@@ -602,7 +626,7 @@ class AudioPlayerSendspinMixin:
         self._sendspin_client = None
         self._sendspin_enabled = False
         self._sendspin_url = None
-        self._sendspin_stream_active = False
+        self._set_sendspin_stream_active(False)
         self._reset_sendspin_stream_state(stop_output=True)
 
     async def stop_sendspin(self) -> None:
@@ -617,7 +641,7 @@ class AudioPlayerSendspinMixin:
         self._sendspin_url = None
         self._sendspin_audio_format = None
         self._sendspin_enabled = False
-        self._sendspin_stream_active = False
+        self._set_sendspin_stream_active(False)
         self._sendspin_paused = False
         self._sendspin_muted = False
         self._sendspin_remote_volume = 100

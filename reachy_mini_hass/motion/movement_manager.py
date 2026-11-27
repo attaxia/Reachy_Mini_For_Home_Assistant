@@ -284,6 +284,9 @@ class MovementManager:
         self._idle_antenna_enabled = False
         # Idle random actions toggle (pure movement, no audio)
         self._idle_random_actions_enabled = False
+        # Music (Sendspin) is playing: hold the head up instead of the deep
+        # sleep rest pose while idle (see set_music_active)
+        self._music_active = False
         self._idle_rest_head_pitch_rad = math.radians(float(DEFAULT_IDLE_REST_POSE["pitch_deg"]))
         self._idle_rest_head_yaw_rad = math.radians(float(DEFAULT_IDLE_REST_POSE["yaw_deg"]))
         self._idle_rest_head_roll_rad = math.radians(float(DEFAULT_IDLE_REST_POSE["roll_deg"]))
@@ -643,6 +646,21 @@ class MovementManager:
     def _idle_behavior_enabled(self) -> bool:
         """Whether any idle behavior subsystem is currently enabled."""
         return self._idle_motion_enabled or self._idle_antenna_enabled or self._idle_random_actions_enabled
+
+    def set_music_active(self, active: bool) -> None:
+        """Thread-safe: music playback started/stopped (raises/lowers the head when idle)."""
+        self._enqueue_command("set_music_active", bool(active), "set_music_active", timeout=0)
+
+    def is_music_active(self) -> bool:
+        return self._music_active
+
+    def _rest_pose_wanted(self) -> bool:
+        """Whether idle should mean the low deep sleep rest pose.
+
+        Deep sleep mode (idle behavior off) parks the head low, except while
+        music plays: then the robot stays upright so it visibly "listens".
+        """
+        return not self._idle_behavior_enabled() and not self._music_active
 
     def _apply_idle_behavior_enabled(self, enabled: bool) -> None:
         apply_idle_behavior_enabled(self, enabled)

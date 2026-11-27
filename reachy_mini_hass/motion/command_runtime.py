@@ -57,8 +57,9 @@ def handle_command(manager: "MovementManager", cmd: str, payload: Any) -> None:
             manager._last_idle_antenna_update = 0.0
             # When listening/thinking/speaking ends and we're back in IDLE
             # under deep sleep mode, smoothly lower the head back into the
-            # configured rest pose so the camera is occluded again.
-            if not manager._idle_behavior_enabled():
+            # configured rest pose so the camera is occluded again (unless
+            # music is playing, which keeps the head up).
+            if manager._rest_pose_wanted():
                 from .idle_runtime import transition_or_apply_idle_rest_pose
 
                 transition_or_apply_idle_rest_pose(manager, duration=2.0)
@@ -139,6 +140,46 @@ def handle_command(manager: "MovementManager", cmd: str, payload: Any) -> None:
 
     if cmd == "set_idle_behavior":
         manager._apply_idle_behavior_enabled(bool(payload))
+
+    if cmd == "set_music_active":
+        apply_music_active(manager, bool(payload))
+
+
+def apply_music_active(manager: "MovementManager", active: bool) -> None:
+    """Raise the head when music starts and lower it when it stops, while idle.
+
+    During a conversation (not IDLE) nothing moves now: when the session ends,
+    on_idle/set_state consult _rest_pose_wanted() and settle accordingly. In
+    raised idle mode the head is already up, so there is nothing to do either.
+    """
+    if manager._music_active == active:
+        return
+    manager._music_active = active
+    logger.info("Music playback %s", "started" if active else "stopped")
+    if manager.state.robot_state != RobotState.IDLE or manager._idle_behavior_enabled():
+        return
+    if active:
+        manager._enqueue_command(
+            "action",
+            PendingAction(
+                name="music_lift",
+                target_pitch=0.0,
+                target_yaw=0.0,
+                target_roll=0.0,
+                target_x=0.0,
+                target_y=0.0,
+                target_z=0.0,
+                target_antenna_left=0.0,
+                target_antenna_right=0.0,
+                duration=1.5,
+            ),
+            "music_lift",
+            timeout=0,
+        )
+    else:
+        from .idle_runtime import transition_or_apply_idle_rest_pose
+
+        transition_or_apply_idle_rest_pose(manager, duration=2.0)
 
 
 def start_emotion_move(manager: "MovementManager", emotion_name: str) -> None:

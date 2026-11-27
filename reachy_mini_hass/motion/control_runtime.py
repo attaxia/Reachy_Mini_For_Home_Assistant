@@ -91,7 +91,7 @@ def _return_to_rest_if_deep_sleep(manager: "MovementManager") -> None:
     """
     if manager.state.robot_state != RobotState.IDLE:
         return
-    if manager._idle_behavior_enabled():
+    if not manager._rest_pose_wanted():
         return
     # Lazy import avoids a circular dependency between control_runtime
     # and idle_runtime at module load.

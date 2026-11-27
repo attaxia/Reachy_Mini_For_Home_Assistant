@@ -239,6 +239,8 @@ class VoiceAssistantService:
             idle_enabled = preferences.idle_behavior_enabled
             self._motion.movement_manager.set_idle_behavior_enabled(idle_enabled)
             _LOGGER.info("Idle behavior restored from preferences: %s", idle_enabled)
+            # Raise the head while Sendspin music plays, lower it again after
+            music_player.set_music_activity_callback(self._motion.movement_manager.set_music_active)
 
         # Start Reachy Mini media system
         try:

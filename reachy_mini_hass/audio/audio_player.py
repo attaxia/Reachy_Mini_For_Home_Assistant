@@ -62,6 +62,8 @@ class AudioPlayer(AudioPlayerSendspinMixin, AudioPlayerPlaybackMixin):
         self._sendspin_metadata_artist: str | None = None
         self._sendspin_metadata_album: str | None = None
         self._sendspin_metadata_callback: Callable[[], None] | None = None
+        # Called with True/False when a Sendspin stream starts/ends
+        self._music_activity_callback: Callable[[bool], None] | None = None
 
     def set_reachy_mini(self, reachy_mini) -> None:
         self.reachy_mini = reachy_mini
