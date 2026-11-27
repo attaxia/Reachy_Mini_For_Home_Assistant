@@ -190,6 +190,23 @@ def handle_timer_event(
         protocol._reachy_on_timer_finished()
 
 
+def end_timer_alert(protocol: "VoiceSatelliteProtocol", reason: str) -> None:
+    """End a ringing timer alert completely and settle the robot back to idle.
+
+    The alert's shake is built from PendingActions whose untouched targets
+    default to neutral, so it lifts the head out of the deep sleep rest pose;
+    on_idle() lowers it again (or keeps it up while music plays).
+    """
+    _LOGGER.info("Timer alert ended (%s)", reason)
+    protocol._timer_finished = False
+    protocol._timer_ring_start = None
+    protocol.state.active_wake_words.discard(protocol.state.stop_word.id)
+    protocol._set_stop_word_active(False)
+    protocol.unduck()
+    protocol.state.tts_player.stop()
+    protocol._reachy_on_idle()
+
+
 def stop(protocol: "VoiceSatelliteProtocol") -> None:
     cancel_pipeline_watchdog(protocol)
     end_ha_run(protocol, "stopped locally")
@@ -201,11 +218,7 @@ def stop(protocol: "VoiceSatelliteProtocol") -> None:
     protocol._set_stop_word_active(False)
 
     if protocol._timer_finished:
-        protocol._timer_finished = False
-        protocol._timer_ring_start = None
-        protocol.unduck()
-        protocol.state.tts_player.stop()
-        _LOGGER.debug("Stopping timer finished sound")
+        end_timer_alert(protocol, "stop word")
     else:
         protocol.state.tts_player.stop()
         _LOGGER.debug("TTS response stopped manually")
@@ -245,16 +258,7 @@ def play_timer_finished(protocol: "VoiceSatelliteProtocol") -> None:
     if protocol._timer_ring_start is not None:
         elapsed = time.monotonic() - protocol._timer_ring_start
         if elapsed >= protocol.state.timer_max_ring_seconds:
-            _LOGGER.info(
-                "Timer auto-stopped after %.0f seconds (max=%.0f)",
-                elapsed,
-                protocol.state.timer_max_ring_seconds,
-            )
-            protocol._timer_finished = False
-            protocol._timer_ring_start = None
-            protocol.state.active_wake_words.discard(protocol.state.stop_word.id)
-            protocol._set_stop_word_active(False)
-            protocol.unduck()
+            end_timer_alert(protocol, f"auto-stopped after {elapsed:.0f} s")
             return
 
     protocol.state.tts_player.play(

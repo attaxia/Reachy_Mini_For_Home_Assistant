@@ -75,8 +75,10 @@ class VoicePipelineStopTests(unittest.TestCase):
         stop_calls = []
         unduck_calls = []
 
+        idle_calls = []
         protocol.state.tts_player.stop = lambda: stop_calls.append(True)
         protocol.unduck = lambda: unduck_calls.append(True)
+        protocol._reachy_on_idle = lambda: idle_calls.append(True)
 
         voice_pipeline.stop(protocol)
 
@@ -85,6 +87,22 @@ class VoicePipelineStopTests(unittest.TestCase):
         self.assertEqual(len(unduck_calls), 1)
         self.assertEqual(len(stop_calls), 1)
         self.assertEqual(protocol._tts_finished_calls, 0)
+        # The alert's shake lifted the head; stopping must settle it back down
+        self.assertEqual(len(idle_calls), 1)
+        self.assertNotIn(protocol.state.stop_word.id, protocol.state.active_wake_words)
+
+    def test_timer_auto_stop_also_settles_the_head(self):
+        protocol = self._make_protocol()
+        protocol._timer_finished = True
+        protocol._timer_ring_start = 0.0  # rang long ago
+        protocol.state.timer_max_ring_seconds = 1.0
+        idle_calls = []
+        protocol._reachy_on_idle = lambda: idle_calls.append(True)
+
+        voice_pipeline.play_timer_finished(protocol)
+
+        self.assertFalse(protocol._timer_finished)
+        self.assertEqual(len(idle_calls), 1)
 
 
 class VoiceLiftFromDeepSleepTests(unittest.TestCase):

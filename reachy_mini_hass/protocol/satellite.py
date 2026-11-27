@@ -61,6 +61,7 @@ from .voice_pipeline import (
     cancel_pipeline_watchdog,
     duck,
     end_ha_run,
+    end_timer_alert,
     handle_timer_event,
     handle_voice_event,
     play_timer_finished,
@@ -289,13 +290,8 @@ class VoiceSatelliteProtocol(APIServer):
     def wakeup(self, wake_word: MicroWakeWord | OpenWakeWord) -> None:
         """Handle wake word detection - start voice pipeline."""
         if self._timer_finished:
-            self._timer_finished = False
-            self._timer_ring_start = None
-            self.unduck()
-            self.state.active_wake_words.discard(self.state.stop_word.id)
-            self._set_stop_word_active(False)
-            self.state.tts_player.stop()
-            _LOGGER.debug("Stopping timer finished sound")
+            # A wake word during a ringing timer only silences the alert
+            end_timer_alert(self, "wake word")
             return
 
         if self.state.is_muted:
