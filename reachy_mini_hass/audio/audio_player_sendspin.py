@@ -162,14 +162,9 @@ class AudioPlayerSendspinMixin:
         if self.reachy_mini is None:
             return
         try:
-            self.reachy_mini.media.audio.clear_player()
+            stop_playback_keep_mic(self.reachy_mini)
         except Exception:
-            _LOGGER.debug("Failed to clear output buffer", exc_info=True)
-        if self._sendspin_playback_started:
-            try:
-                stop_playback_keep_mic(self.reachy_mini)
-            except Exception:
-                _LOGGER.debug("Failed to stop Sendspin playback", exc_info=True)
+            _LOGGER.debug("Failed to stop Sendspin playback", exc_info=True)
         self._sendspin_playback_started = False
 
     def _clear_sendspin_queue(self) -> None:
