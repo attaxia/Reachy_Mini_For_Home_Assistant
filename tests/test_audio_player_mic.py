@@ -82,5 +82,48 @@ class NoDirectStopPlayingInPlayersTests(unittest.TestCase):
             self.assertNotIn("media.stop_playing", content, f"{fname} calls media.stop_playing() directly")
 
 
+def _fake_robot(calls):
+    return types.SimpleNamespace(media=_media_with_audio(calls))
+
+
+class FlushOnlyWhenPlayingTests(unittest.TestCase):
+    """Every play() stops first; flushing an idle player only pauses the shared
+    pipeline and logs GStreamer flush warnings, so idle stops must not flush."""
+
+    def test_idle_stop_does_not_flush(self):
+        from reachy_mini_hass.audio.local_audio_player import LocalAudioPlayer
+
+        calls = []
+        player = LocalAudioPlayer(_fake_robot(calls))
+        player.stop()
+        player.pause()
+
+        self.assertEqual(calls, [])
+
+    def test_stop_while_playing_flushes(self):
+        from reachy_mini_hass.audio.local_audio_player import LocalAudioPlayer
+
+        calls = []
+        player = LocalAudioPlayer(_fake_robot(calls))
+        player.is_playing = True
+        player.stop()
+
+        self.assertEqual(calls, ["clear_player", "sound.stop"])
+        self.assertFalse(player.is_playing)
+
+    def test_sendspin_flushes_only_after_it_pushed_audio(self):
+        from reachy_mini_hass.audio.audio_player import AudioPlayer
+
+        calls = []
+        player = AudioPlayer(_fake_robot(calls))
+        player._stop_sendspin_output()  # e.g. the duck on every wake word
+        self.assertEqual(calls, [])
+
+        player._sendspin_playback_started = True
+        player._stop_sendspin_output()
+        self.assertEqual(calls, ["clear_player", "sound.stop"])
+        self.assertFalse(player._sendspin_playback_started)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -161,6 +161,9 @@ class AudioPlayerSendspinMixin:
     def _stop_sendspin_output(self) -> None:
         if self.reachy_mini is None:
             return
+        if not self._sendspin_playback_started:
+            # Nothing was pushed; skip the flush (runs on every wake-word duck).
+            return
         try:
             stop_playback_keep_mic(self.reachy_mini)
         except Exception:

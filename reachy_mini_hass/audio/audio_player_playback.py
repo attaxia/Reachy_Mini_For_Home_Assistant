@@ -148,12 +148,26 @@ class AudioPlayerPlaybackMixin(
             except Exception:
                 _LOGGER.exception("Unexpected error running done callback")
 
-    def pause(self) -> None:
-        self._stop_flag.set()
+    def _has_active_playback(self) -> bool:
+        """Whether this player has audio in flight that a stop must flush."""
+        thread = self._playback_thread
+        return bool(self.is_playing or (thread is not None and thread.is_alive()))
+
+    def _flush_if_playing(self) -> None:
+        # Flushing an idle player is pointless and not free: clear_player()
+        # pauses the shared capture+playback pipeline and every flush logs
+        # GStreamer "Internal data flow problem" warnings. Every play() calls
+        # stop() first (each wake chime, each TTS start), so skip when idle.
+        if not self._has_active_playback():
+            return
         try:
             stop_playback_keep_mic(self.reachy_mini)
         except Exception:
             pass
+
+    def pause(self) -> None:
+        self._stop_flag.set()
+        self._flush_if_playing()
         self.is_playing = False
 
     def resume_playback(self) -> None:
@@ -163,10 +177,7 @@ class AudioPlayerPlaybackMixin(
 
     def stop(self) -> None:
         self._stop_flag.set()
-        try:
-            stop_playback_keep_mic(self.reachy_mini)
-        except Exception:
-            pass
+        self._flush_if_playing()
         if self._playback_thread and self._playback_thread.is_alive():
             try:
                 self._playback_thread.join(timeout=2.0)
