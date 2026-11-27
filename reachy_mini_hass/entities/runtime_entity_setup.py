@@ -284,6 +284,19 @@ def setup_behavior_entities(registry: "EntityRegistry", entities: list) -> None:
         )
     )
 
+    entities.append(
+        SwitchEntity(
+            server=registry.server,
+            key=get_entity_key("listen_during_wake_sound"),
+            name="Listen During Wake Sound",
+            object_id="listen_during_wake_sound",
+            icon="mdi:ear-hearing",
+            entity_category=1,
+            value_getter=lambda: registry._get_pref_bool("listen_during_wake_sound", True),
+            value_setter=lambda enabled: registry._set_pref_bool("listen_during_wake_sound", enabled),
+        )
+    )
+
     def get_wake_word_sensitivity() -> float:
         return float(registry._get_pref_float("wake_word_sensitivity", 0.5))
 

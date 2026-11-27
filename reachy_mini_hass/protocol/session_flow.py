@@ -60,6 +60,24 @@ def on_wakeup_sound_finished(protocol: "VoiceSatelliteProtocol") -> None:
     arm_pipeline_watchdog(protocol, Config.voice.pipeline_start_timeout)
 
 
+def begin_listening(
+    protocol: "VoiceSatelliteProtocol", *, wake_word_phrase: str | None = None, conversation_id: str | None = None
+) -> None:
+    """Start a listening turn: wake chime plus the voice request to HA.
+
+    By default the request goes out the moment listening starts and mic audio
+    streams while the chime plays, so "Okay Nabu, what's the temperature"
+    works as one sentence. With the "Listen During Wake Sound" switch off the
+    request waits for the chime to finish (speech during the chime is lost,
+    but the chime itself never reaches STT).
+    """
+    queue_voice_request_after_wakeup(protocol, wake_word_phrase=wake_word_phrase, conversation_id=conversation_id)
+    if protocol.state.preferences.listen_during_wake_sound:
+        # Send now; the chime's done callback then finds nothing pending.
+        on_wakeup_sound_finished(protocol)
+    play_wakeup_sound(protocol)
+
+
 def play_wakeup_sound(protocol: "VoiceSatelliteProtocol") -> None:
     protocol.state.tts_player.play(
         protocol.state.wakeup_sound, done_callback=lambda: on_wakeup_sound_finished(protocol)
@@ -108,9 +126,8 @@ def _start_continued_conversation(protocol: "VoiceSatelliteProtocol") -> None:
         protocol.unduck()
         return
     conv_id = get_or_create_conversation_id(protocol)
-    queue_voice_request_after_wakeup(protocol, conversation_id=conv_id)
     protocol._reachy_on_listening()
-    play_wakeup_sound(protocol)
+    begin_listening(protocol, conversation_id=conv_id)
     logger.debug("Continued conversation started")
 
 

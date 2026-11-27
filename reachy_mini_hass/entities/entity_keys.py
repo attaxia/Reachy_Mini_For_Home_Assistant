@@ -70,6 +70,7 @@ ENTITY_KEYS: dict[str, int] = {
     "thinking_sound_enabled": 1501,
     "wake_word_sensitivity": 1502,
     "stop_word_sensitivity": 1503,
+    "listen_during_wake_sound": 1504,
     # Phase 22: Gesture detection (1600-1699)
     "gesture_detected": 1600,
     "gesture_confidence": 1601,

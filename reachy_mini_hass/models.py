@@ -74,6 +74,9 @@ class Preferences:
     media_muted: bool = False
     # Thinking sound toggle (controlled from Home Assistant)
     thinking_sound_enabled: bool = False
+    # Stream mic audio to HA while the wake chime plays, so the wake word and
+    # the command can be spoken as one sentence (controlled from Home Assistant)
+    listen_during_wake_sound: bool = True
     # Wake word / stop word sensitivity (0.0-1.0, controlled from Home Assistant).
     # Higher = more sensitive. 0.5 reproduces each microWakeWord model's own tuned
     # probability_cutoff; see VoiceAssistantService._sensitivity_cutoff().

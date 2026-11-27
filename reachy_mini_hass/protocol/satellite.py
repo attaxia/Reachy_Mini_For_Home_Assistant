@@ -47,13 +47,12 @@ from .motion_bridge import (
     turn_to_sound_source,
 )
 from .session_flow import (
+    begin_listening,
     cancel_delayed_continue_conversation,
     cancel_delayed_idle_return,
     clear_conversation,
     get_or_create_conversation_id,
     on_wakeup_sound_finished,
-    play_wakeup_sound,
-    queue_voice_request_after_wakeup,
     schedule_delayed_idle_return,
     tts_finished,
 )
@@ -311,19 +310,10 @@ class VoiceSatelliteProtocol(APIServer):
         conv_id = self._get_or_create_conversation_id()
         self._pipeline_active = True
         self.duck()
-        self._queue_voice_request_after_wakeup(wake_word_phrase=wake_word_phrase, conversation_id=conv_id)
-        self._play_wakeup_sound()
-
-    def _queue_voice_request_after_wakeup(
-        self, *, wake_word_phrase: str | None = None, conversation_id: str | None = None
-    ) -> None:
-        queue_voice_request_after_wakeup(self, wake_word_phrase=wake_word_phrase, conversation_id=conversation_id)
+        begin_listening(self, wake_word_phrase=wake_word_phrase, conversation_id=conv_id)
 
     def _on_wakeup_sound_finished(self) -> None:
         on_wakeup_sound_finished(self)
-
-    def _play_wakeup_sound(self) -> None:
-        play_wakeup_sound(self)
 
     def on_authenticated(self) -> None:
         replay_entity_states(self)
