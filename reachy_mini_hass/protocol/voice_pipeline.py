@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from aioesphomeapi.api_pb2 import VoiceAssistantRequest  # type: ignore[attr-defined]
 from aioesphomeapi.model import VoiceAssistantEventType, VoiceAssistantTimerEventType
 
 from ..core.config import Config
@@ -35,6 +36,21 @@ def cancel_pipeline_watchdog(protocol: "VoiceSatelliteProtocol") -> None:
         protocol._pipeline_watchdog_timer = None
 
 
+def end_ha_run(protocol: "VoiceSatelliteProtocol", reason: str) -> None:
+    """Ask Home Assistant to end the pipeline run it has open for us, if any.
+
+    Ending a session locally (stop word, watchdog) does not end HA's run: HA
+    keeps waiting for mic audio, and its eventual RUN_END lands in the middle
+    of the NEXT session. ``VoiceAssistantRequest(start=False)`` is how ESPHome
+    devices end a run, so HA closes it right away instead.
+    """
+    if not getattr(protocol, "_ha_run_active", False):
+        return
+    protocol._ha_run_active = False
+    _LOGGER.info("Ending Home Assistant pipeline run (%s)", reason)
+    protocol.send_messages([VoiceAssistantRequest(start=False)])
+
+
 def _pipeline_watchdog_expired(protocol: "VoiceSatelliteProtocol") -> None:
     protocol._pipeline_watchdog_timer = None
     if not protocol._pipeline_active:
@@ -42,6 +58,7 @@ def _pipeline_watchdog_expired(protocol: "VoiceSatelliteProtocol") -> None:
     _LOGGER.warning(
         "Voice pipeline watchdog expired: no event from Home Assistant, abandoning pipeline and returning to idle"
     )
+    end_ha_run(protocol, "watchdog")
     protocol._pipeline_active = False
     protocol._is_streaming_audio = False
     protocol._pending_voice_request = None
@@ -69,6 +86,11 @@ def handle_voice_event(
     if event_type == VoiceAssistantEventType.VOICE_ASSISTANT_RUN_START:
         _LOGGER.info("Voice pipeline run started")
         protocol._pipeline_active = True
+        protocol._ha_run_active = True
+        # (Re)enable mic streaming for this run (upstream ha-china a6a7bd8):
+        # a late RUN_END from a previous run can arrive after our new request
+        # and turn streaming off, leaving HA's STT waiting for audio forever.
+        protocol._is_streaming_audio = True
         protocol._tts_url = data.get("url")
         protocol._tts_played = False
         protocol._continue_conversation = False
@@ -92,6 +114,7 @@ def handle_voice_event(
 
     if event_type == VoiceAssistantEventType.VOICE_ASSISTANT_ERROR:
         _LOGGER.warning("Voice pipeline error: %s", data)
+        protocol._ha_run_active = False
         protocol._pipeline_active = False
         protocol._is_streaming_audio = False
         protocol._tts_played = False
@@ -121,6 +144,7 @@ def handle_voice_event(
         return
 
     if event_type == VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END:
+        protocol._ha_run_active = False
         protocol._is_streaming_audio = False
         if not protocol._tts_played:
             protocol._pipeline_active = False
@@ -146,6 +170,7 @@ def handle_timer_event(
 
 def stop(protocol: "VoiceSatelliteProtocol") -> None:
     cancel_pipeline_watchdog(protocol)
+    end_ha_run(protocol, "stopped locally")
     protocol._pipeline_active = False
     protocol._is_streaming_audio = False
     protocol._continue_conversation = False

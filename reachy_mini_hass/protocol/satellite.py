@@ -60,6 +60,7 @@ from .session_flow import (
 from .voice_pipeline import (
     cancel_pipeline_watchdog,
     duck,
+    end_ha_run,
     handle_timer_event,
     handle_voice_event,
     play_timer_finished,
@@ -98,6 +99,9 @@ class VoiceSatelliteProtocol(APIServer):
 
         # Initialize streaming state early (before entity setup)
         self._is_streaming_audio = False
+        # True between HA's RUN_START and RUN_END/ERROR: HA has a pipeline run
+        # open for us and keeps waiting for mic audio until it is ended.
+        self._ha_run_active = False
         self._tts_url: str | None = None
         self._tts_played = False
         self._continue_conversation = False
@@ -376,6 +380,7 @@ class VoiceSatelliteProtocol(APIServer):
         self._face_target_stop.set()
         # Clear streaming state on disconnect
         self._is_streaming_audio = False
+        self._ha_run_active = False
         self._pipeline_active = False
         self._pending_voice_request = None
         self._tts_url = None
@@ -442,6 +447,7 @@ class VoiceSatelliteProtocol(APIServer):
         _LOGGER.info("Suspending VoiceSatellite resources...")
         self._cancel_delayed_idle_return()
         cancel_pipeline_watchdog(self)
+        end_ha_run(self, "suspended")
         self._pipeline_active = False
         self._pending_voice_request = None
         self._timer_finished = False
