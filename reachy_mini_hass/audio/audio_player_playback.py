@@ -45,6 +45,7 @@ class AudioPlayerPlaybackMixin(
         next_url = self._playlist.pop(0)
         _LOGGER.debug("Playing %s", next_url)
         self.is_playing = True
+        self._playback_activity_changed()
         self._playback_thread = threading.Thread(target=self._play_file, args=(next_url,), daemon=True)
         self._playback_thread.start()
 
@@ -135,8 +136,12 @@ class AudioPlayerPlaybackMixin(
 
         return _ResponseAdapter(iterator)
 
+    def _playback_activity_changed(self) -> None:
+        """Hook: is_playing changed (start/finish/pause/stop). AudioPlayer reports music."""
+
     def _on_playback_finished(self) -> None:
         self.is_playing = False
+        self._playback_activity_changed()
         todo_callback: Callable[[], None] | None = None
         with self._done_callback_lock:
             if self._done_callback:
@@ -167,6 +172,7 @@ class AudioPlayerPlaybackMixin(
         self._stop_flag.set()
         self._flush_if_playing()
         self.is_playing = False
+        self._playback_activity_changed()
 
     def resume_playback(self) -> None:
         self._stop_flag.clear()
@@ -186,6 +192,7 @@ class AudioPlayerPlaybackMixin(
             self._playback_thread = None
         self._playlist.clear()
         self.is_playing = False
+        self._playback_activity_changed()
 
     def duck(self) -> None:
         self._current_volume = self._duck_volume

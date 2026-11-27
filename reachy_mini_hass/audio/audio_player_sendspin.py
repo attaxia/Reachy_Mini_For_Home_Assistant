@@ -18,8 +18,6 @@ from .audio_player_shared import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from aiosendspin.models.core import ServerStatePayload, StreamStartMessage
 
 try:
@@ -362,12 +360,8 @@ class AudioPlayerSendspinMixin:
         self._set_sendspin_stream_active(False)
         self._reset_sendspin_stream_state(stop_output=True)
 
-    def set_music_activity_callback(self, callback: Callable[[bool], None] | None) -> None:
-        """Register a callback told when Sendspin music starts (True) and stops (False)."""
-        self._music_activity_callback = callback
-
     def _set_sendspin_stream_active(self, active: bool) -> None:
-        """Track the stream state and report changes to the music activity callback.
+        """Track the stream state and report changes as music activity.
 
         A wake word only pauses Sendspin (pause_sendspin) and keeps the stream
         active, so the robot stays upright through the conversation and the
@@ -377,12 +371,7 @@ class AudioPlayerSendspinMixin:
             return
         self._sendspin_stream_active = active
         _LOGGER.info("Sendspin stream %s", "active" if active else "inactive")
-        callback = self._music_activity_callback
-        if callback is not None:
-            try:
-                callback(active)
-            except Exception:
-                _LOGGER.exception("Error in music activity callback")
+        self._update_music_activity()
 
     def pause_sendspin(self) -> None:
         if self._sendspin_paused and not self._sendspin_stream_active:

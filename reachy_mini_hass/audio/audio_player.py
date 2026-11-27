@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from .audio_player_playback import AudioPlayerPlaybackMixin
 from .audio_player_sendspin import AudioFormat, AudioPlayerSendspinMixin, ClientListener, SendspinClient
-from .audio_player_shared import get_stable_client_id
+from .audio_player_shared import _LOGGER, get_stable_client_id
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -62,8 +62,63 @@ class AudioPlayer(AudioPlayerSendspinMixin, AudioPlayerPlaybackMixin):
         self._sendspin_metadata_artist: str | None = None
         self._sendspin_metadata_album: str | None = None
         self._sendspin_metadata_callback: Callable[[], None] | None = None
-        # Called with True/False when a Sendspin stream starts/ends
+        # Music activity (Sendspin stream or media-player URL playback),
+        # reported to _music_activity_callback; see _update_music_activity
         self._music_activity_callback: Callable[[bool], None] | None = None
+        self._url_music_playing = False
+        self._music_reported_active = False
+        self._music_stop_timer: threading.Timer | None = None
+        self._music_activity_lock = threading.Lock()
+
+    # Report "stopped" only after this long without music, so the head does
+    # not bob between tracks or while an announcement briefly pauses music.
+    MUSIC_STOP_GRACE_S = 3.0
+
+    def set_music_activity_callback(self, callback: Callable[[bool], None] | None) -> None:
+        """Register a callback told when music starts (True) and stops (False)."""
+        self._music_activity_callback = callback
+
+    def _playback_activity_changed(self) -> None:
+        # This player only plays music (TTS and announcements use the TTS player).
+        self._url_music_playing = self.is_playing
+        self._update_music_activity()
+
+    def _update_music_activity(self) -> None:
+        """Combine Sendspin and URL playback; report starts at once, stops after a grace period."""
+        active = self._sendspin_stream_active or self._url_music_playing
+        report_start = False
+        with self._music_activity_lock:
+            if active:
+                if self._music_stop_timer is not None:
+                    self._music_stop_timer.cancel()
+                    self._music_stop_timer = None
+                if not self._music_reported_active:
+                    self._music_reported_active = True
+                    report_start = True
+            elif self._music_reported_active and self._music_stop_timer is None:
+                self._music_stop_timer = threading.Timer(self.MUSIC_STOP_GRACE_S, self._report_music_stopped)
+                self._music_stop_timer.daemon = True
+                self._music_stop_timer.start()
+        if report_start:
+            self._report_music_activity(True)
+
+    def _report_music_stopped(self) -> None:
+        with self._music_activity_lock:
+            self._music_stop_timer = None
+            still_idle = not (self._sendspin_stream_active or self._url_music_playing)
+            if not (still_idle and self._music_reported_active):
+                return
+            self._music_reported_active = False
+        self._report_music_activity(False)
+
+    def _report_music_activity(self, active: bool) -> None:
+        callback = self._music_activity_callback
+        if callback is None:
+            return
+        try:
+            callback(active)
+        except Exception:
+            _LOGGER.exception("Error in music activity callback")
 
     def set_reachy_mini(self, reachy_mini) -> None:
         self.reachy_mini = reachy_mini

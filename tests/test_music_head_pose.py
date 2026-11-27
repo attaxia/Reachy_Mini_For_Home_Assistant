@@ -1,32 +1,43 @@
-"""Sendspin music raises the head while idle and lowers it again afterwards."""
+"""Music (Sendspin or media player) raises the head while idle, lowers it after."""
 
+import threading
 import types
 import unittest
 
 from reachy_mini_hass.audio.audio_player import AudioPlayer
+from reachy_mini_hass.audio.local_audio_player import LocalAudioPlayer
 from reachy_mini_hass.motion.command_runtime import apply_music_active
 from reachy_mini_hass.motion.movement_manager import MovementManager
 from reachy_mini_hass.motion.reachy_motion import ReachyMiniMotion
 from reachy_mini_hass.motion.state_machine import RobotState
 
 
-class SendspinMusicActivityTests(unittest.TestCase):
-    def _player(self):
+class MusicActivityTests(unittest.TestCase):
+    def _player(self, grace=0.0):
         player = AudioPlayer(None)
+        player.MUSIC_STOP_GRACE_S = grace
         self.events = []
-        player.set_music_activity_callback(self.events.append)
+        self.stopped = threading.Event()
+
+        def record(active):
+            self.events.append(active)
+            if not active:
+                self.stopped.set()
+
+        player.set_music_activity_callback(record)
         return player
 
-    def test_reports_start_and_end_once(self):
+    def test_sendspin_start_and_end_reported_once(self):
         player = self._player()
         player._set_sendspin_stream_active(True)
         player._set_sendspin_stream_active(True)
         player._set_sendspin_stream_active(False)
         player._set_sendspin_stream_active(False)
 
+        self.assertTrue(self.stopped.wait(1.0))
         self.assertEqual(self.events, [True, False])
 
-    def test_stream_start_and_end_messages(self):
+    def test_sendspin_stream_messages(self):
         player = self._player()
         client = object()
         player._sendspin_client = client
@@ -34,6 +45,7 @@ class SendspinMusicActivityTests(unittest.TestCase):
         player._on_sendspin_stream_start(client, types.SimpleNamespace(payload=types.SimpleNamespace(player=None)))
         player._on_sendspin_stream_end(client, ["player"])
 
+        self.assertTrue(self.stopped.wait(1.0))
         self.assertEqual(self.events, [True, False])
 
     def test_wake_word_pause_keeps_music_active(self):
@@ -42,7 +54,34 @@ class SendspinMusicActivityTests(unittest.TestCase):
 
         player.pause_sendspin()  # voice assistant ducks the music
 
+        self.assertFalse(self.stopped.wait(0.1))
         self.assertEqual(self.events, [True])
+
+    def test_media_player_url_playback_counts_as_music(self):
+        player = self._player()
+        player.is_playing = True
+        player._playback_activity_changed()
+        player.stop()
+
+        self.assertTrue(self.stopped.wait(1.0))
+        self.assertEqual(self.events, [True, False])
+
+    def test_gap_between_tracks_does_not_report_a_stop(self):
+        player = self._player(grace=0.3)
+        player.is_playing = True
+        player._playback_activity_changed()
+        player.is_playing = False
+        player._playback_activity_changed()  # track ended
+        player.is_playing = True
+        player._playback_activity_changed()  # next track within the grace
+
+        self.assertFalse(self.stopped.wait(0.5))
+        self.assertEqual(self.events, [True])
+
+    def test_tts_player_does_not_report_music(self):
+        tts = LocalAudioPlayer(None)
+        tts.is_playing = True
+        tts._playback_activity_changed()  # no-op hook, must not fail
 
     def test_callback_errors_are_contained(self):
         player = AudioPlayer(None)
