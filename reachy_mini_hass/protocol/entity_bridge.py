@@ -49,14 +49,17 @@ def initialize_entities(protocol: "VoiceSatelliteProtocol") -> None:
                     music_player=protocol.state.music_player,
                     announce_player=protocol.state.tts_player,
                 )
-                # Restore persisted volume and muted flag from preferences
+                # Restore persisted volume and muted flag from preferences. The
+                # media player volume applies to music only; voice, announcements
+                # and notification sounds play at full software level and follow
+                # the hardware Speaker Volume entity.
                 saved_volume = protocol.state.preferences.media_volume
                 saved_muted = protocol.state.preferences.media_muted
                 protocol.state.media_player_entity.volume = saved_volume
                 protocol.state.media_player_entity.muted = saved_muted
                 restore_level = 0 if saved_muted else int(saved_volume * 100)
                 protocol.state.music_player.set_volume(restore_level)
-                protocol.state.tts_player.set_volume(restore_level)
+                protocol.state.tts_player.set_volume(100)
                 protocol.state.entities.append(protocol.state.media_player_entity)
                 _LOGGER.info("MediaPlayerEntity created")
 

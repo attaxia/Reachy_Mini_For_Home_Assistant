@@ -144,11 +144,13 @@ class MediaPlayerEntity(ESPHomeEntity):
                 volume = int(msg.volume * 100)
                 self.volume = msg.volume
                 self._persist_volume(msg.volume)
+                # Music only: the voice, announcements and notification sounds
+                # follow the robot's hardware Speaker Volume, so turning music
+                # down (e.g. from Music Assistant) does not make the voice quieter.
                 # While muted, only track the requested level: audio stays
                 # silent until an explicit unmute restores it.
                 if not self.muted:
                     self.music_player.set_volume(volume)
-                    self.announce_player.set_volume(volume)
                 yield self._update_state(self.state)
         elif isinstance(msg, ListEntitiesRequest):
             # Set feature flags for Music Assistant compatibility

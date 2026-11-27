@@ -116,5 +116,27 @@ class MediaPlayerMuteTests(unittest.TestCase):
         self.assertAlmostEqual(prefs.media_volume, 0.8)
 
 
+class MediaVolumeIsMusicOnlyTests(unittest.TestCase):
+    def test_volume_command_leaves_the_voice_alone(self):
+        from aioesphomeapi.api_pb2 import MediaPlayerCommandRequest
+
+        prefs = Preferences()
+        state = types.SimpleNamespace(preferences=prefs, save_preferences=lambda: None)
+        entity = MediaPlayerEntity.__new__(MediaPlayerEntity)
+        entity.server = types.SimpleNamespace(state=state)
+        entity.music_player = _Player()
+        entity.announce_player = _Player()
+        entity.muted = False
+        entity.volume = 1.0
+        entity.key = 1
+        entity.state = None
+
+        list(entity.handle_message(MediaPlayerCommandRequest(key=1, has_volume=True, volume=0.3)))
+
+        self.assertEqual(entity.music_player.volume, 30)
+        self.assertIsNone(entity.announce_player.volume)  # TTS player untouched
+        self.assertAlmostEqual(prefs.media_volume, 0.3)
+
+
 if __name__ == "__main__":
     unittest.main()
