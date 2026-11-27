@@ -22,6 +22,7 @@ import numpy as np
 from reachy_mini import ReachyMini
 
 from .audio.audio_player import AudioPlayer
+from .audio.xvf3800_config import apply_xvf3800_startup_config_async
 from .audio.local_audio_player import LocalAudioPlayer
 from .core import Config
 from .core.util import get_mac
@@ -270,6 +271,8 @@ class VoiceAssistantService:
                 raise RuntimeError("Audio capture probe failed after media startup")
 
             _LOGGER.info("Reachy Mini media system initialized")
+            # Tune the XVF3800 mic processor for voice assistant use
+            apply_xvf3800_startup_config_async(media)
 
         except Exception as e:
             raise RuntimeError(f"Failed to initialize Reachy Mini media: {e}") from e
@@ -635,6 +638,8 @@ class VoiceAssistantService:
                 if not self._probe_audio_capture_ready(media, timeout_s=1.5):
                     raise RuntimeError("Audio capture probe failed after media restart")
                 _LOGGER.info("Media system restarted")
+                # Re-apply in case the restart reset the mic processor
+                apply_xvf3800_startup_config_async(media)
         except Exception as e:
             _LOGGER.warning("Failed to restart media: %s", e)
 
